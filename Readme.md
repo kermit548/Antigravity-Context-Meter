@@ -8,24 +8,24 @@
 
 ## 一、實作功能
 
-### 1. 本機唯讀 RPC 遙測核心（`sidecars/panel/metrics.mjs`）
+### 1.1 本機唯讀 RPC 遙測核心（`sidecars/panel/metrics.mjs`）
 
-1-1. **嚴格本機連線守衛**：透過 `isStrictLoopbackAddress` 強制驗證連線位址僅限 `127.0.0.1`、`localhost`、`::1` 或 `[::1]`，拒絕任何遠端或外部連線。
-1-2. **唯讀 RPC 白名單**：僅允許呼叫 `language_server` 的 5 個唯讀方法：
-   * `GetUserStatus`
-   * `GetAvailableModels`
-   * `RetrieveUserQuotaSummary`
-   * `GetAllCascadeTrajectories`
-   * `GetCascadeTrajectory`
-1-3. **上下文與速度分析**：
-   * 讀取目前模型之壓縮門檻（`compactLimit`）與上限（`maxTokens`），計算上下文使用率、未快取輸入（`inputTokens`）、快取命中（`cacheReadTokens`）與快取命中率。
-   * 依序以 `< 80k`（安全）、`80k–140k`（警戒）、`>= 140k`（建議重開 / 壓縮）標記狀態燈號。
-   * 計算最新步數的 `TPS`、`TTFT`，並以加權方式（`tpsOutputSum / tpsGenSecSum`）計算對話平均 `avgTps`，避免短步數極端值拉高平均。
-1-4. **配額節流與對話追隨**：
-   * 配額查詢內建 60 秒快取 TTL 與 5 秒手動重新整理冷卻時間。
-   * 依序透過明確指定 ID、視窗標題比對、面板心跳與執行中狀態自動追隨目前作用中對話；手動重新整理時同步清除軌跡快取。
+- **嚴格本機連線守衛**：透過 `isStrictLoopbackAddress` 強制驗證連線位址僅限 `127.0.0.1`、`localhost`、`::1` 或 `[::1]`，拒絕任何遠端或外部連線。
+- **唯讀 RPC 白名單**：僅允許呼叫 `language_server` 的 5 個唯讀方法：
+  - `GetUserStatus`
+  - `GetAvailableModels`
+  - `RetrieveUserQuotaSummary`
+  - `GetAllCascadeTrajectories`
+  - `GetCascadeTrajectory`
+- **上下文與速度分析**：
+  - 讀取目前模型之壓縮門檻（`compactLimit`）與上限（`maxTokens`），計算上下文使用率、未快取輸入（`inputTokens`）、快取命中（`cacheReadTokens`）與快取命中率。
+  - 依序以 `< 80k`（安全）、`80k–140k`（警戒）、`>= 140k`（建議重開 / 壓縮）標記狀態燈號。
+  - 計算最新步數的 `TPS`、`TTFT`，並以加權方式（`tpsOutputSum / tpsGenSecSum`）計算對話平均 `avgTps`，避免短步數極端值拉高平均。
+- **配額節流與對話追隨**：
+  - 配額查詢內建 60 秒快取 TTL 與 5 秒手動重新整理冷卻時間。
+  - 依序透過明確指定 ID、視窗標題比對、面板心跳與執行中狀態自動追隨目前作用中對話；手動重新整理時同步清除軌跡快取。
 
-### 2. 三層互動介面
+### 1.2 三層互動介面
 
 | 介面層級 | 檔案位置 | 功能說明 |
 | --- | --- | --- |
@@ -33,7 +33,7 @@
 | 精簡資訊下拉面板（橘框） | `sidecars/panel/overlay.ps1` | 左鍵點擊懸浮膠囊展開。支援「自動跟隨目前對話」與手動切換對話選單、7 項核心數據總覽、`重新整理（對話＋額度）`、`隱藏懸浮列`，以及透過 Windows UI Automation 喚出右側輔助面板中的 `Context Meter` 分頁。 |
 | 原生右側輔助面板（`AUX_PANE`） | `sidecars/panel/index.html`、`app.js`、`styles.css` | 整合於 Antigravity 右側邊欄的完整儀表板，提供懸浮列開關、對話切換、上下文進度與快取拆解條、最近 12 步請求明細表，以及各模型 `5h` 與每週配額重置倒數。 |
 
-### 3. 儲存庫目錄結構
+### 1.3 儲存庫目錄結構
 
 ```text
 Antigravity-Context-Meter/
@@ -61,44 +61,44 @@ Antigravity-Context-Meter/
 
 您可以直接將以下安裝指引或提示詞（Prompt）交給 Antigravity 或其他支援本機檔案操作的 AI Agent 執行安裝，不需要手動修改 `~/.gemini/config/config.json`，也不需要修補 `app.asar`。
 
-### 給使用者的提示詞範本
+### 2.1 給使用者的提示詞範本
 
 ```text
-請幫我將這個專案安裝為 Google Antigravity 的本機外掛：
+請幫我將這個專案（https://github.com/kermit548/Antigravity-Context-Meter）安裝為 Google Antigravity 的本機外掛：
 1. 把本儲存庫複製到 "%USERPROFILE%\.gemini\config\plugins\context-meter"（macOS/Linux 為 "~/.gemini/config/plugins/context-meter"），保留 plugin.json、assets/ 與 sidecars/ 完整結構。
 2. 執行單元測試 "node --test sidecars/panel/metrics.test.mjs" 確認通過。
 3. 若為 Windows 環境，執行 "powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File sidecars/panel/overlay.ps1 -DryRun" 確認輸出 OVERLAY_DRYRUN_OK。
 4. 請勿修改 app.asar、language_server 或手動編輯 ~/.gemini/config/config.json；完成後提醒我於 Antigravity 的 Customizations 中啟用 Context & Token Meter。
 ```
 
-### AI Agent 執行的標準步驟
+### 2.2 AI Agent 執行的標準步驟
 
-1. **複製外掛目錄**：將本儲存庫完整複製至使用者全域外掛路徑：
-   * **Windows**：`%USERPROFILE%\.gemini\config\plugins\context-meter`
-   * **macOS / Linux**：`~/.gemini/config/plugins/context-meter`（提示：懸浮膠囊 `overlay.ps1` 僅於 Windows 啟動，其餘 `AUX_PANE` 右側輔助面板跨平台通用）。
-2. **驗證測試與環境**（以目標目錄為工作路徑）：
-   ```powershell
-   node --test sidecars/panel/metrics.test.mjs
-   powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File sidecars/panel/overlay.ps1 -DryRun
-   ```
-   預期輸出為 `6` 項測試全數通過，且 `-DryRun` 輸出 `OVERLAY_DRYRUN_OK`。
-3. **啟用外掛**：通知使用者前往 Antigravity 的 **Customizations > Installed** 啟用 **Context & Token Meter**（若原本已啟用，需先停用再重新啟用或重開 Antigravity 以重新載入 Sidecar）。
+- **複製外掛目錄**：將本儲存庫完整複製至使用者全域外掛路徑：
+  - **Windows**：`%USERPROFILE%\.gemini\config\plugins\context-meter`
+  - **macOS / Linux**：`~/.gemini/config/plugins/context-meter`（提示：懸浮膠囊 `overlay.ps1` 僅於 Windows 啟動，其餘 `AUX_PANE` 右側輔助面板跨平台通用）。
+- **驗證測試與環境**（以目標目錄為工作路徑）：
+  ```powershell
+  node --test sidecars/panel/metrics.test.mjs
+  powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File sidecars/panel/overlay.ps1 -DryRun
+  ```
+  預期輸出為 `6` 項測試全數通過，且 `-DryRun` 輸出 `OVERLAY_DRYRUN_OK`。
+- **啟用外掛**：通知使用者前往 Antigravity 的 **Customizations > Installed** 啟用 **Context & Token Meter**（若原本已啟用，需先停用再重新啟用或重開 Antigravity 以重新載入 Sidecar）。
 
 ---
 
 ## 三、安全說明
 
-### 1. 官方服務條款與合規結論
+### 3.1 官方服務條款與合規結論
 
 依據 Google Antigravity 官方服務條款（`https://antigravity.google/terms/`）：
 
-1. **明確禁止事項**：
-   * 不得在官方執行環境以外的第三方軟體中擷取、轉發或使用 Antigravity OAuth 憑證。
-   * 不得修改或繞過 Antigravity 執行環境（包含修補 `app.asar` 或 `language_server` 二進位執行檔）。
-2. **條款更新重點**：新版條款已取消「連坐停權 Google 主帳號」的處分，違規僅針對 Antigravity 服務權限並保留申訴管道；但修改宿主執行環境與直接偽造外部配額 API 請求仍屬違規高風險行為。
-3. **本專案合規設計**：本專案採用官方支援的 **Sidecar `AUX_PANE`** 擴充架構與注入環境變數（`ANTIGRAVITY_LS_ADDRESS`、`ANTIGRAVITY_CSRF_TOKEN`），僅對 `127.0.0.1` 發起唯讀 RPC，不修補 `app.asar`、不注入 CDP、不讀取 OAuth Token，亦不對外部 `cloudcode-pa.googleapis.com` 發起任何請求。
+- **明確禁止事項**：
+  - 不得在官方執行環境以外的第三方軟體中擷取、轉發或使用 Antigravity OAuth 憑證。
+  - 不得修改或繞過 Antigravity 執行環境（包含修補 `app.asar` 或 `language_server` 二進位執行檔）。
+- **條款更新重點**：新版條款已取消「連坐停權 Google 主帳號」的處分，違規僅針對 Antigravity 服務權限並保留申訴管道；但修改宿主執行環境與直接偽造外部配額 API 請求仍屬違規高風險行為。
+- **本專案合規設計**：本專案採用官方支援的 **Sidecar `AUX_PANE`** 擴充架構與注入環境變數（`ANTIGRAVITY_LS_ADDRESS`、`ANTIGRAVITY_CSRF_TOKEN`），僅對 `127.0.0.1` 發起唯讀 RPC，不修補 `app.asar`、不注入 CDP、不讀取 OAuth Token，亦不對外部 `cloudcode-pa.googleapis.com` 發起任何請求。
 
-### 2. 三款開源監控工具技術風險比較
+### 3.2 三款開源監控工具技術風險比較
 
 以下技術風險說明係依據各專案公開原始碼實際實作機制所作之安全評估：
 
