@@ -1,0 +1,12 @@
+{
+  "name": "context-meter",
+  "displayName": "Context & Token Meter",
+  "version": "0.1.0",
+  "description": "Zero-risk local loopback RPC monitor for context window, generation speed (TPS/TTFT), token usage, and official quota pools.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "開啟 Context & Token Meter 面板",
+    "檢查目前對話的上下文用量與快取命中率",
+    "檢視各模型的 5 小時與每週官方配額池"
+  ]
+}

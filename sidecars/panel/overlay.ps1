@@ -1,0 +1,1038 @@
+﻿param(
+    [switch]$DryRun
+)
+
+$ErrorActionPreference = 'Stop'
+
+Add-Type -AssemblyName PresentationFramework
+Add-Type -AssemblyName PresentationCore
+Add-Type -AssemblyName WindowsBase
+Add-Type -AssemblyName System.Net.Http
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+
+$win32Code = @'
+using System;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class CmWin32 {
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool IsWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out RECT pvAttribute, int cbAttribute);
+
+    [DllImport("user32.dll")]
+    private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetCursorPos(int X, int Y);
+
+    [DllImport("user32.dll")]
+    private static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLong")]
+    private static extern int GetWindowLong32(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLong")]
+    private static extern int SetWindowLong32(IntPtr hWnd, int nIndex, int dwNewLong);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtr")]
+    private static extern IntPtr GetWindowLongPtr64(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtr")]
+    private static extern IntPtr SetWindowLongPtr64(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+
+    public static void HideFromAltTab(IntPtr hwnd) {
+        const int GWL_EXSTYLE = -20;
+        const int WS_EX_TOOLWINDOW = 0x00000080;
+        if (IntPtr.Size == 8) {
+            long style = GetWindowLongPtr64(hwnd, GWL_EXSTYLE).ToInt64();
+            SetWindowLongPtr64(hwnd, GWL_EXSTYLE, new IntPtr(style | WS_EX_TOOLWINDOW));
+        } else {
+            int style = GetWindowLong32(hwnd, GWL_EXSTYLE);
+            SetWindowLong32(hwnd, GWL_EXSTYLE, style | WS_EX_TOOLWINDOW);
+        }
+    }
+
+    public static bool GetRect(IntPtr hwnd, out RECT rect) {
+        if (DwmGetWindowAttribute(hwnd, 9, out rect, Marshal.SizeOf(typeof(RECT))) == 0) {
+            return true;
+        }
+        return GetWindowRect(hwnd, out rect);
+    }
+
+    public static string GetTitle(IntPtr hwnd) {
+        if (hwnd == IntPtr.Zero) return "";
+        StringBuilder sb = new StringBuilder(512);
+        GetWindowText(hwnd, sb, sb.Capacity);
+        return sb.ToString();
+    }
+
+    public static int GetProcessIdForHwnd(IntPtr hwnd) {
+        if (hwnd == IntPtr.Zero) return 0;
+        uint pid = 0;
+        GetWindowThreadProcessId(hwnd, out pid);
+        return (int)pid;
+    }
+
+    public static void SendCtrlShiftB() {
+        const byte VK_CONTROL = 0x11;
+        const byte VK_SHIFT = 0x10;
+        const byte VK_B = 0x42;
+        const uint KEYEVENTF_KEYUP = 0x0002;
+        keybd_event(VK_CONTROL, 0, 0, UIntPtr.Zero);
+        keybd_event(VK_SHIFT, 0, 0, UIntPtr.Zero);
+        keybd_event(VK_B, 0, 0, UIntPtr.Zero);
+        keybd_event(VK_B, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+        keybd_event(VK_SHIFT, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+        keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+    }
+
+    public static void SendCtrlAltO() {
+        const byte VK_CONTROL = 0x11;
+        const byte VK_MENU = 0x12;
+        const byte VK_O = 0x4F;
+        const uint KEYEVENTF_KEYUP = 0x0002;
+        keybd_event(VK_CONTROL, 0, 0, UIntPtr.Zero);
+        keybd_event(VK_MENU, 0, 0, UIntPtr.Zero);
+        keybd_event(VK_O, 0, 0, UIntPtr.Zero);
+        keybd_event(VK_O, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+        keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+        keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+    }
+
+    public static void MoveAndClick(int x, int y, bool doClick) {
+        const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
+        const uint MOUSEEVENTF_LEFTUP = 0x0004;
+        SetCursorPos(x, y);
+        if (doClick) {
+            mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, UIntPtr.Zero);
+            mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, UIntPtr.Zero);
+        }
+    }
+
+    public static int GetForegroundInfo(out IntPtr hwnd, out string procName) {
+        hwnd = GetForegroundWindow();
+        procName = "";
+        if (hwnd == IntPtr.Zero) return 0;
+        uint pid = 0;
+        GetWindowThreadProcessId(hwnd, out pid);
+        if (pid == 0) return 0;
+        try {
+            procName = Process.GetProcessById((int)pid).ProcessName;
+        } catch {
+            procName = "";
+        }
+        return (int)pid;
+    }
+}
+'@
+
+if (-not ([System.Management.Automation.PSTypeName]'CmWin32').Type) {
+    Add-Type -TypeDefinition $win32Code -Language CSharp
+}
+
+$labels = ConvertFrom-Json @'
+{
+  "quota": "\u6a21\u578b\u984d\u5ea6",
+  "ctx": "\u76ee\u524d Context",
+  "ctxHist": "Context \u8a73\u60c5\u8207\u6b77\u53f2",
+  "speed": "\u8f38\u51fa\u901f\u5ea6\u5c0d\u6bd4",
+  "tokens": "Token \u7d2f\u8a08\u7528\u91cf",
+  "cache": "\u5feb\u53d6\u547d\u4e2d\u7387",
+  "steps": "\u5373\u6642\u8acb\u6c42\u660e\u7d30",
+  "moreInfo": "\u66f4\u591a\u8cc7\u8a0a\uff08\u958b\u555f Context Meter\uff09",
+  "refresh": "\u91cd\u65b0\u6574\u7406\uff08\u5c0d\u8a71\uff0b\u984d\u5ea6\uff09",
+  "hideBar": "\u96b1\u85cf\u61f8\u6d6e\u5217",
+  "autoFollow": "\u81ea\u52d5\u8ddf\u96a8\u76ee\u524d\u5c0d\u8a71",
+  "rounds": "\u8f2a",
+  "stepsUnit": "\u6b65",
+  "loading": "\u8f09\u5165\u4e2d..."
+}
+'@
+
+function Get-ArcPath {
+    param([double]$Pct)
+    if ($Pct -le 0) { return "" }
+    if ($Pct -ge 99.9) { return "M 8,2 A 6,6 0 1 1 7.99,2" }
+    $theta = ($Pct / 100.0) * 2.0 * [Math]::PI
+    $x = [Math]::Round(8.0 + 6.0 * [Math]::Sin($theta), 2)
+    $y = [Math]::Round(8.0 - 6.0 * [Math]::Cos($theta), 2)
+    $large = if ($Pct -gt 50.0) { 1 } else { 0 }
+    return "M 8,2 A 6,6 0 $large 1 $x,$y"
+}
+
+function Format-CompactTokens {
+    param([double]$Num)
+    if ($Num -ge 1000000.0) { return ("{0:N1}M" -f ($Num / 1000000.0)) }
+    if ($Num -ge 1000.0) { return ("{0:N1}K" -f ($Num / 1000.0)) }
+    return ([Math]::Round($Num)).ToString()
+}
+
+$capsuleXaml = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        ShowInTaskbar="False" Topmost="True" ResizeMode="NoResize"
+        SizeToContent="WidthAndHeight">
+  <Border x:Name="CapsuleRoot" CornerRadius="11" Background="#F6FFFFFF"
+          BorderBrush="#D8DEE9" BorderThickness="1" Padding="9,4" Margin="4"
+          Cursor="Hand">
+    <Border.Effect>
+      <DropShadowEffect Color="#000000" BlurRadius="8" ShadowDepth="1" Opacity="0.14"/>
+    </Border.Effect>
+    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+      <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,9,0">
+        <Grid Width="16" Height="16" Margin="0,0,4,0">
+          <Ellipse Width="12" Height="12" Stroke="#E2E8F0" StrokeThickness="2.2" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          <Path x:Name="QuotaRing" Stroke="#10B981" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+        </Grid>
+        <TextBlock x:Name="QuotaPctText" Text="--%" FontSize="11.5" FontWeight="SemiBold" Foreground="#1E293B" VerticalAlignment="Center"/>
+        <TextBlock x:Name="QuotaWinText" Text="" FontSize="9" Foreground="#64748B" VerticalAlignment="Top" Margin="2,0,0,0"/>
+      </StackPanel>
+      <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,9,0">
+        <Grid Width="16" Height="16" Margin="0,0,4,0">
+          <Ellipse Width="12" Height="12" Stroke="#E2E8F0" StrokeThickness="2.2" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          <Path x:Name="CtxRing" Stroke="#0F172A" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+        </Grid>
+        <TextBlock x:Name="CtxPctText" Text="--%" FontSize="11.5" FontWeight="SemiBold" Foreground="#1E293B" VerticalAlignment="Center"/>
+      </StackPanel>
+      <Border CornerRadius="8" Background="#EEF2FF" Padding="6,2" Margin="0,0,8,0" VerticalAlignment="Center">
+        <StackPanel Orientation="Horizontal">
+          <TextBlock Text="&#x2605;" FontSize="10" Foreground="#8B5CF6" Margin="0,0,3,0" VerticalAlignment="Center"/>
+          <TextBlock x:Name="SpeedText" Text="-- tok/s" FontSize="11" FontWeight="SemiBold" Foreground="#334155" VerticalAlignment="Center"/>
+        </StackPanel>
+      </Border>
+      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+        <TextBlock Text="&#x258D;" FontSize="11" Foreground="#A855F7" Margin="0,0,2,0" VerticalAlignment="Center"/>
+        <TextBlock x:Name="TotalTokText" Text="0" FontSize="11.5" FontWeight="SemiBold" Foreground="#334155" VerticalAlignment="Center"/>
+      </StackPanel>
+    </StackPanel>
+  </Border>
+</Window>
+'@
+
+$menuXaml = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        ShowInTaskbar="False" Topmost="True" ResizeMode="NoResize"
+        SizeToContent="WidthAndHeight">
+  <Border CornerRadius="12" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1"
+          Width="256" Padding="8" Margin="6">
+    <Border.Effect>
+      <DropShadowEffect Color="#000000" BlurRadius="16" ShadowDepth="3" Opacity="0.18"/>
+    </Border.Effect>
+    <StackPanel>
+      <ComboBox x:Name="MenuConvCombo" DisplayMemberPath="Label" SelectedValuePath="Id"
+                FontSize="11" Margin="2,0,2,5" Padding="6,3"/>
+      <TextBlock x:Name="MenuModelHeader" Text="..." FontSize="10.5" FontWeight="SemiBold" Foreground="#64748B" Margin="4,0,4,5" TextTrimming="CharacterEllipsis"/>
+      <Border Background="#F8FAFC" CornerRadius="8" Padding="4">
+        <StackPanel>
+          <Grid Margin="4,3">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <TextBlock x:Name="LblQuota" FontSize="11.5" Foreground="#334155"/>
+            <TextBlock x:Name="ValQuota" Grid.Column="1" Text="--" FontSize="11.5" FontWeight="SemiBold" Foreground="#0F172A"/>
+          </Grid>
+          <Border Background="#E2E8F0" CornerRadius="6" Padding="4,3" Margin="0,1">
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <TextBlock x:Name="LblCtx" FontSize="11.5" FontWeight="SemiBold" Foreground="#0F172A"/>
+              <TextBlock x:Name="ValCtx" Grid.Column="1" Text="--" FontSize="11.5" FontWeight="Bold" Foreground="#0F172A"/>
+            </Grid>
+          </Border>
+          <Grid Margin="4,3">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <TextBlock x:Name="LblCtxHist" FontSize="11.5" Foreground="#334155"/>
+            <TextBlock x:Name="ValCtxHist" Grid.Column="1" Text="--" FontSize="11.5" FontWeight="SemiBold" Foreground="#0F172A"/>
+          </Grid>
+          <Grid Margin="4,3">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <TextBlock x:Name="LblSpeed" FontSize="11.5" Foreground="#334155"/>
+            <TextBlock x:Name="ValSpeed" Grid.Column="1" Text="--" FontSize="11.5" FontWeight="SemiBold" Foreground="#0F172A"/>
+          </Grid>
+          <Grid Margin="4,3">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <TextBlock x:Name="LblTokens" FontSize="11.5" Foreground="#334155"/>
+            <TextBlock x:Name="ValTokens" Grid.Column="1" Text="--" FontSize="11.5" FontWeight="SemiBold" Foreground="#0F172A"/>
+          </Grid>
+          <Grid Margin="4,3">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <TextBlock x:Name="LblCache" FontSize="11.5" Foreground="#334155"/>
+            <TextBlock x:Name="ValCache" Grid.Column="1" Text="--" FontSize="11.5" FontWeight="SemiBold" Foreground="#0F172A"/>
+          </Grid>
+          <Grid Margin="4,3">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <TextBlock x:Name="LblSteps" FontSize="11.5" Foreground="#334155"/>
+            <TextBlock x:Name="ValSteps" Grid.Column="1" Text="--" FontSize="11.5" FontWeight="SemiBold" Foreground="#0F172A"/>
+          </Grid>
+        </StackPanel>
+      </Border>
+      <Separator Margin="2,8,2,6" Background="#E2E8F0"/>
+      <Button x:Name="BtnMoreInfo" Content="More" HorizontalContentAlignment="Left" Padding="8,6" Margin="0,1"
+              Background="#EEF2FF" Foreground="#1D4ED8" BorderThickness="0" FontSize="11.5" FontWeight="SemiBold" Cursor="Hand"/>
+      <Button x:Name="BtnRefresh" Content="Refresh" HorizontalContentAlignment="Left" Padding="8,5" Margin="0,1"
+              Background="Transparent" Foreground="#334155" BorderThickness="0" FontSize="11.5" Cursor="Hand"/>
+      <Button x:Name="BtnHide" Content="Hide" HorizontalContentAlignment="Left" Padding="8,5" Margin="0,1"
+              Background="Transparent" Foreground="#64748B" BorderThickness="0" FontSize="11.5" Cursor="Hand"/>
+    </StackPanel>
+  </Border>
+</Window>
+'@
+
+$capsuleWin = [System.Windows.Markup.XamlReader]::Parse($capsuleXaml)
+$menuWin = [System.Windows.Markup.XamlReader]::Parse($menuXaml)
+
+$menuWin.FindName('LblQuota').Text = $labels.quota
+$menuWin.FindName('LblCtx').Text = $labels.ctx
+$menuWin.FindName('LblCtxHist').Text = $labels.ctxHist
+$menuWin.FindName('LblSpeed').Text = $labels.speed
+$menuWin.FindName('LblTokens').Text = $labels.tokens
+$menuWin.FindName('LblCache').Text = $labels.cache
+$menuWin.FindName('LblSteps').Text = $labels.steps
+$menuWin.FindName('BtnMoreInfo').Content = $labels.moreInfo
+$menuWin.FindName('BtnRefresh').Content = $labels.refresh
+$menuWin.FindName('BtnHide').Content = $labels.hideBar
+$menuWin.FindName('MenuModelHeader').Text = $labels.loading
+
+$UiaInteractiveCondition = [System.Windows.Automation.OrCondition]::new([System.Windows.Automation.Condition[]]@(
+    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::TabItem),
+    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::MenuItem),
+    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button),
+    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
+))
+
+if ($DryRun) {
+    $testArc = Get-ArcPath -Pct 75
+    $testTok = Format-CompactTokens -Num 11400000
+    if (-not $testArc -or $testTok -ne '11.4M') {
+        throw "DryRun formatter assertion failed"
+    }
+    $cmType = [CmWin32]
+    foreach ($m in @('SendCtrlAltO', 'MoveAndClick', 'GetProcessIdForHwnd')) {
+        if (-not $cmType.GetMethod($m)) {
+            throw "DryRun CmWin32 method missing: $m"
+        }
+    }
+    if ([System.Windows.Automation.ControlType]::TabItem.ProgrammaticName -ne 'ControlType.TabItem') {
+        throw "DryRun UIA ControlType assertion failed"
+    }
+    if (-not $UiaInteractiveCondition) {
+        throw "DryRun UIA OrCondition assertion failed"
+    }
+    Write-Output "OVERLAY_DRYRUN_OK"
+    exit 0
+}
+
+$createdNew = $false
+$mutex = New-Object System.Threading.Mutex($false, 'Local\AntigravityContextMeterOverlay', [ref]$createdNew)
+if (-not $mutex.WaitOne(0, $false)) {
+    exit 0
+}
+
+$sidecarUrl = [string]$env:CM_SIDECAR_URL
+$sidecarToken = [string]$env:CM_SIDECAR_TOKEN
+$parentPid = 0
+[void][int]::TryParse([string]$env:CM_PARENT_PID, [ref]$parentPid)
+if (-not $sidecarUrl) { exit 1 }
+
+$httpClient = New-Object System.Net.Http.HttpClient
+$httpClient.Timeout = [TimeSpan]::FromSeconds(2.5)
+
+$state = @{
+    rightMargin = 168.0
+    topOffset = 4.0
+    dragging = $false
+    dragStartScreen = [System.Windows.Point]::new(0, 0)
+    dragStartRightMargin = 168.0
+    dragStartTopOffset = 4.0
+    lastAgHwnd = [IntPtr]::Zero
+    lastAgRightDip = 0.0
+    lastAgTitle = ""
+    manualCascadeId = ""
+    updatingCombo = $false
+    pendingTask = $null
+    lastPollAt = [DateTime]::MinValue
+    lastHoverClick = [DateTime]::MinValue
+    openTimer = $null
+    openSeq = $null
+    shuttingDown = $false
+}
+
+function Request-Snapshot {
+    param([bool]$ForceQuota = $false)
+    if ($state.pendingTask -ne $null -and -not $state.pendingTask.IsCompleted) { return }
+    $endpoint = if ($ForceQuota) { "$sidecarUrl/api/refresh-quota" } else { "$sidecarUrl/api/snapshot" }
+    $req = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Post, $endpoint)
+    if ($sidecarToken) {
+        [void]$req.Headers.TryAddWithoutValidation('x-sidecar-token', $sidecarToken)
+    }
+    $payload = @{
+        cascadeId = $state.manualCascadeId
+        windowTitle = $state.lastAgTitle
+        source = 'overlay'
+    } | ConvertTo-Json -Compress
+    $req.Content = New-Object System.Net.Http.StringContent($payload, [System.Text.Encoding]::UTF8, 'application/json')
+    $state.pendingTask = $httpClient.SendAsync($req)
+    $state.lastPollAt = [DateTime]::UtcNow
+}
+
+function Update-MenuPosition {
+    $desiredLeft = $capsuleWin.Left
+    if ($state.lastAgRightDip -gt 0) {
+        $desiredLeft = [Math]::Min($capsuleWin.Left, $state.lastAgRightDip - 268.0)
+    }
+    $menuWin.Left = [Math]::Max(8.0, $desiredLeft)
+    $menuWin.Top = $capsuleWin.Top + $capsuleWin.ActualHeight + 2
+}
+
+function Update-UiFromSnapshot {
+    param($snap)
+    if (-not $snap) { return }
+    $latest = $snap.telemetry.latest
+    $totals = $snap.telemetry.sessionTotals
+    $quota = $snap.quota
+
+    $qPct = $quota.tightestRemainingPct
+    $qWin = if ($quota.tightestWindow -eq 'weekly') { '7d' } elseif ($quota.tightestWindow -eq '5h') { '5h' } else { '' }
+    if ($null -ne $qPct) {
+        $qRound = [Math]::Round([double]$qPct)
+        $capsuleWin.FindName('QuotaPctText').Text = "$qRound%"
+        $capsuleWin.FindName('QuotaWinText').Text = $qWin
+        $qRing = $capsuleWin.FindName('QuotaRing')
+        $qRing.Data = [System.Windows.Media.Geometry]::Parse((Get-ArcPath -Pct ([double]$qPct)))
+        $qColor = if ([double]$qPct -le 15) { '#EF4444' } elseif ([double]$qPct -le 35) { '#F59E0B' } else { '#10B981' }
+        $qRing.Stroke = ([System.Windows.Media.BrushConverter]::new()).ConvertFromString($qColor)
+        $menuWin.FindName('ValQuota').Text = if ($qWin) { "$qPct% · $qWin" } else { "$qPct%" }
+    }
+
+    $cPct = [double]($latest.contextPct)
+    $cRound = [Math]::Round($cPct)
+    $capsuleWin.FindName('CtxPctText').Text = "$cRound%"
+    $cRing = $capsuleWin.FindName('CtxRing')
+    $cRing.Data = [System.Windows.Media.Geometry]::Parse((Get-ArcPath -Pct $cPct))
+    $cColor = if ($latest.statusLevel -eq 'danger') { '#EF4444' } elseif ($latest.statusLevel -eq 'warn') { '#F59E0B' } else { '#0F172A' }
+    $cRing.Stroke = ([System.Windows.Media.BrushConverter]::new()).ConvertFromString($cColor)
+
+    $tpsVal = if ($null -ne $latest.tps) { "$($latest.tps) tok/s" } else { "-- tok/s" }
+    $capsuleWin.FindName('SpeedText').Text = $tpsVal
+    $totCompact = Format-CompactTokens -Num ([double]($totals.totalTokens))
+    $capsuleWin.FindName('TotalTokText').Text = $totCompact
+
+    $activeTitle = if ($snap.activeConversation -and $snap.activeConversation.title) { $snap.activeConversation.title } else { '' }
+    $menuWin.FindName('MenuModelHeader').Text = "$($latest.modelLabel) · $(Format-CompactTokens -Num ([double]($latest.contextTokens))) / $(Format-CompactTokens -Num ([double]($latest.budgetTokens)))"
+    $menuWin.FindName('ValCtx').Text = "$cPct%"
+    $menuWin.FindName('ValCtxHist').Text = "$($totals.stepCount) $($labels.rounds)"
+    $menuWin.FindName('ValSpeed').Text = $tpsVal
+    $menuWin.FindName('ValTokens').Text = $totCompact
+    $menuWin.FindName('ValCache').Text = "$($latest.cacheHitPct)%"
+    $menuWin.FindName('ValSteps').Text = "$($totals.stepCount)"
+
+    $combo = $menuWin.FindName('MenuConvCombo')
+    if (-not $combo.IsDropDownOpen) {
+        $state.updatingCombo = $true
+        try {
+            $autoLabel = if ($activeTitle) { "$($labels.autoFollow): $activeTitle" } else { $labels.autoFollow }
+            $items = @([PSCustomObject]@{ Id = ''; Label = $autoLabel })
+            foreach ($c in @($snap.conversations)) {
+                $items += [PSCustomObject]@{ Id = [string]$c.id; Label = "$($c.title) ($($c.stepCount) $($labels.stepsUnit))" }
+            }
+            $combo.ItemsSource = $items
+            $combo.SelectedValue = $state.manualCascadeId
+        } finally {
+            $state.updatingCombo = $false
+        }
+    }
+}
+
+$capsuleWin.Add_SourceInitialized({
+    $helper = New-Object System.Windows.Interop.WindowInteropHelper($capsuleWin)
+    [CmWin32]::HideFromAltTab($helper.Handle)
+})
+
+$menuWin.Add_SourceInitialized({
+    $helper = New-Object System.Windows.Interop.WindowInteropHelper($menuWin)
+    [CmWin32]::HideFromAltTab($helper.Handle)
+})
+
+$capsuleWin.Add_MouseLeftButtonUp({
+    if ($menuWin.IsVisible) {
+        $menuWin.Hide()
+    } else {
+        $state.lastHoverClick = [DateTime]::UtcNow
+        Update-MenuPosition
+        $menuWin.Show()
+        $menuWin.Activate() | Out-Null
+    }
+})
+
+$capsuleWin.Add_MouseRightButtonDown({
+    param($s, $e)
+    $state.dragging = $true
+    $state.dragStartScreen = $capsuleWin.PointToScreen($e.GetPosition($capsuleWin))
+    $state.dragStartRightMargin = $state.rightMargin
+    $state.dragStartTopOffset = $state.topOffset
+    $capsuleWin.CaptureMouse() | Out-Null
+})
+
+$capsuleWin.Add_MouseMove({
+    param($s, $e)
+    if (-not $state.dragging) { return }
+    $cur = $capsuleWin.PointToScreen($e.GetPosition($capsuleWin))
+    $src = [System.Windows.PresentationSource]::FromVisual($capsuleWin)
+    $scaleX = if ($src -and $src.CompositionTarget) { $src.CompositionTarget.TransformFromDevice.M11 } else { 1.0 }
+    $scaleY = if ($src -and $src.CompositionTarget) { $src.CompositionTarget.TransformFromDevice.M22 } else { 1.0 }
+    $deltaX = ($cur.X - $state.dragStartScreen.X) * $scaleX
+    $deltaY = ($cur.Y - $state.dragStartScreen.Y) * $scaleY
+    $state.rightMargin = [Math]::Max(8.0, $state.dragStartRightMargin - $deltaX)
+    $state.topOffset = [Math]::Max(0.0, $state.dragStartTopOffset + $deltaY)
+})
+
+$capsuleWin.Add_MouseRightButtonUp({
+    if ($state.dragging) {
+        $state.dragging = $false
+        $capsuleWin.ReleaseMouseCapture()
+    }
+})
+
+$menuWin.Add_Deactivated({
+    if ($menuWin.FindName('MenuConvCombo').IsDropDownOpen) { return }
+    if (([DateTime]::UtcNow - $state.lastHoverClick).TotalMilliseconds -gt 250) {
+        $menuWin.Hide()
+    }
+})
+
+$menuWin.FindName('MenuConvCombo').Add_SelectionChanged({
+    if ($state.updatingCombo) { return }
+    $sel = $menuWin.FindName('MenuConvCombo').SelectedValue
+    $state.manualCascadeId = if ($null -eq $sel) { '' } else { [string]$sel }
+    Request-Snapshot -ForceQuota $true
+})
+
+function Get-ValidElementRect {
+    param($El)
+    if ($null -eq $El) { return $null }
+    try {
+        $cur = $El.Current
+        if (-not $cur.IsEnabled -or $cur.IsOffscreen) { return $null }
+        $rect = $cur.BoundingRectangle
+        if ($rect.IsEmpty -or $rect.Width -le 1 -or $rect.Height -le 1) { return $null }
+        return $rect
+    } catch {
+        return $null
+    }
+}
+
+function Get-AgWindowBounds {
+    param([IntPtr]$Hwnd)
+    try {
+        $agEl = [System.Windows.Automation.AutomationElement]::FromHandle($Hwnd)
+        if ($agEl) {
+            $r = $agEl.Current.BoundingRectangle
+            if (-not $r.IsEmpty -and $r.Width -gt 0 -and $r.Height -gt 0) {
+                return @{ Left = [double]$r.Left; Top = [double]$r.Top; Width = [double]$r.Width; Height = [double]$r.Height }
+            }
+        }
+    } catch { }
+    $rect = New-Object CmWin32+RECT
+    if ([CmWin32]::GetRect($Hwnd, [ref]$rect)) {
+        return @{
+            Left = [double]$rect.Left
+            Top = [double]$rect.Top
+            Width = [double]($rect.Right - $rect.Left)
+            Height = [double]($rect.Bottom - $rect.Top)
+        }
+    }
+    return @{ Left = 0.0; Top = 0.0; Width = 1200.0; Height = 800.0 }
+}
+
+function Get-UiaInteractiveControls {
+    param(
+        [IntPtr]$Hwnd,
+        [bool]$IncludeSamePidPopups = $false
+    )
+    $results = New-Object System.Collections.ArrayList
+    if ($Hwnd -eq [IntPtr]::Zero) { return @() }
+    try {
+        $rootEl = [System.Windows.Automation.AutomationElement]::FromHandle($Hwnd)
+        if ($rootEl) {
+            $found = $rootEl.FindAll([System.Windows.Automation.TreeScope]::Descendants, $UiaInteractiveCondition)
+            foreach ($item in $found) {
+                [void]$results.Add([PSCustomObject]@{ Element = $item; IsPopup = $false })
+            }
+        }
+    } catch { }
+
+    if ($IncludeSamePidPopups) {
+        try {
+            $targetPid = [CmWin32]::GetProcessIdForHwnd($Hwnd)
+            $selfPid = [System.Diagnostics.Process]::GetCurrentProcess().Id
+            if ($targetPid -gt 0 -and $targetPid -ne $selfPid) {
+                $pidCond = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $targetPid)
+                $topWins = [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $pidCond)
+                $hwndLong = $Hwnd.ToInt64()
+                foreach ($win in $topWins) {
+                    try {
+                        if ([int64]$win.Current.NativeWindowHandle -eq $hwndLong) { continue }
+                        $popFound = $win.FindAll([System.Windows.Automation.TreeScope]::Descendants, $UiaInteractiveCondition)
+                        foreach ($item in $popFound) {
+                            [void]$results.Add([PSCustomObject]@{ Element = $item; IsPopup = $true })
+                        }
+                    } catch { }
+                }
+            }
+        } catch { }
+    }
+    return $results.ToArray()
+}
+
+function Find-ContextMeterTarget {
+    param(
+        [IntPtr]$Hwnd,
+        [bool]$IncludeSamePidPopups = $false,
+        [bool]$RequireTabOrRightPane = $false
+    )
+    $bounds = Get-AgWindowBounds -Hwnd $Hwnd
+    $items = Get-UiaInteractiveControls -Hwnd $Hwnd -IncludeSamePidPopups $IncludeSamePidPopups
+    $fallbackMatches = New-Object System.Collections.ArrayList
+
+    foreach ($entry in $items) {
+        $el = $entry.Element
+        try {
+            $cur = $el.Current
+            $name = [string]$cur.Name
+            if (-not $name -or ($name -inotmatch '^(Context Meter|Context & Token Meter)(\b|$|\s)')) { continue }
+            $rect = Get-ValidElementRect -El $el
+            if ($null -eq $rect) { continue }
+            $ct = $cur.ControlType
+
+            if ($ct -eq [System.Windows.Automation.ControlType]::TabItem) {
+                return $el
+            }
+            if ($IncludeSamePidPopups) {
+                if ($ct -eq [System.Windows.Automation.ControlType]::MenuItem -or $ct -eq [System.Windows.Automation.ControlType]::Button -or $ct -eq [System.Windows.Automation.ControlType]::ListItem) {
+                    $inRightOrPopup = $entry.IsPopup -or ($rect.Left -ge ($bounds.Left + $bounds.Width * 0.35))
+                    $rank = if ($inRightOrPopup) { 0 } else { 1 }
+                    [void]$fallbackMatches.Add([PSCustomObject]@{ Rank = $rank; Element = $el })
+                }
+            } elseif ($RequireTabOrRightPane) {
+                if (($ct -eq [System.Windows.Automation.ControlType]::Button -or $ct -eq [System.Windows.Automation.ControlType]::ListItem) -and
+                    $rect.Left -ge ($bounds.Left + $bounds.Width * 0.45) -and
+                    $rect.Top -le ($bounds.Top + 140.0)) {
+                    [void]$fallbackMatches.Add([PSCustomObject]@{ Rank = 0; Element = $el })
+                }
+            }
+        } catch { }
+    }
+
+    if ($fallbackMatches.Count -gt 0) {
+        return ($fallbackMatches | Sort-Object -Property Rank | Select-Object -First 1).Element
+    }
+    return $null
+}
+
+function Find-PluginsTrigger {
+    param([IntPtr]$Hwnd)
+    $bounds = Get-AgWindowBounds -Hwnd $Hwnd
+    $items = Get-UiaInteractiveControls -Hwnd $Hwnd -IncludeSamePidPopups $false
+    $candidates = New-Object System.Collections.ArrayList
+    foreach ($entry in $items) {
+        $el = $entry.Element
+        try {
+            $cur = $el.Current
+            $name = [string]$cur.Name
+            if (-not $name) { continue }
+            $rect = Get-ValidElementRect -El $el
+            if ($null -eq $rect) { continue }
+            if ($rect.Left -lt ($bounds.Left + $bounds.Width * 0.40)) { continue }
+            $rank = -1
+            if ($name -ieq 'Plugins') {
+                $rank = 0
+            } elseif ($name -imatch '^Plugins(\b|$|\s)') {
+                $rank = 1
+            } elseif ($name.Length -le 32 -and $name -imatch 'Plugins') {
+                $rank = 2
+            }
+            if ($rank -ge 0) {
+                [void]$candidates.Add([PSCustomObject]@{ Rank = $rank; Element = $el })
+            }
+        } catch { }
+    }
+    if ($candidates.Count -gt 0) {
+        return ($candidates | Sort-Object -Property Rank | Select-Object -First 1).Element
+    }
+    return $null
+}
+
+function Find-OverviewToggleButton {
+    param([IntPtr]$Hwnd)
+    $bounds = Get-AgWindowBounds -Hwnd $Hwnd
+    $items = Get-UiaInteractiveControls -Hwnd $Hwnd -IncludeSamePidPopups $false
+    foreach ($entry in $items) {
+        $el = $entry.Element
+        try {
+            $cur = $el.Current
+            if ($cur.ControlType -ne [System.Windows.Automation.ControlType]::Button) { continue }
+            $name = [string]$cur.Name
+            if (-not $name -or ($name -inotmatch '(Toggle Overview Panel|^Overview(\b|$))')) { continue }
+            $rect = Get-ValidElementRect -El $el
+            if ($null -eq $rect) { continue }
+            if ($rect.Left -lt ($bounds.Left + $bounds.Width * 0.40)) { continue }
+            return $el
+        } catch { }
+    }
+    return $null
+}
+
+function Invoke-UiaElement {
+    param(
+        $El,
+        [bool]$HoverOnly = $false
+    )
+    $rect = Get-ValidElementRect -El $El
+    if ($null -eq $rect) { return $false }
+    $x = [int][Math]::Round($rect.Left + $rect.Width / 2.0)
+    $y = [int][Math]::Round($rect.Top + $rect.Height / 2.0)
+    if ($HoverOnly) {
+        [CmWin32]::MoveAndClick($x, $y, $false)
+        return $true
+    }
+    try {
+        $isTab = $El.Current.ControlType -eq [System.Windows.Automation.ControlType]::TabItem
+        $pat = $null
+        if ($isTab) {
+            if ($El.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pat)) {
+                $pat.Select()
+                return $true
+            }
+            if ($El.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pat)) {
+                $pat.Invoke()
+                return $true
+            }
+        } else {
+            if ($El.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pat)) {
+                $pat.Invoke()
+                return $true
+            }
+            if ($El.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pat)) {
+                $pat.Select()
+                return $true
+            }
+        }
+    } catch { }
+    [CmWin32]::MoveAndClick($x, $y, $true)
+    return $true
+}
+
+function Write-UiaDiag {
+    param([IntPtr]$Hwnd)
+    $dataDir = [string]$env:ANTIGRAVITY_EXECUTABLE_DATA_DIR
+    if (-not $dataDir -or -not (Test-Path -LiteralPath $dataDir)) { return }
+    try {
+        $bounds = Get-AgWindowBounds -Hwnd $Hwnd
+        $items = Get-UiaInteractiveControls -Hwnd $Hwnd -IncludeSamePidPopups $true
+        $lines = New-Object System.Collections.ArrayList
+        foreach ($entry in $items) {
+            if ($lines.Count -ge 80) { break }
+            $el = $entry.Element
+            try {
+                $cur = $el.Current
+                $name = ([string]$cur.Name).Trim()
+                if (-not $name -or $name.Length -gt 48) { continue }
+                $rect = Get-ValidElementRect -El $el
+                if ($null -eq $rect) { continue }
+                if (-not $entry.IsPopup -and $rect.Left -lt ($bounds.Left + $bounds.Width * 0.40) -and $rect.Top -gt ($bounds.Top + 120.0)) {
+                    continue
+                }
+                $ctName = ($cur.ControlType.ProgrammaticName -replace '^ControlType\.', '')
+                $cleanName = $name -replace "[\r\n]+", ' '
+                [void]$lines.Add(("{0} | {1} | {2},{3}" -f $ctName, $cleanName, [int]$rect.Left, [int]$rect.Top))
+            } catch { }
+        }
+        $outPath = Join-Path $dataDir 'overlay_uia_diag.txt'
+        [System.IO.File]::WriteAllLines($outPath, [string[]]$lines.ToArray([string]), [System.Text.Encoding]::UTF8)
+    } catch { }
+}
+
+function Start-OpenContextMeterSequence {
+    param([IntPtr]$TargetHwnd)
+    if ($TargetHwnd -eq [IntPtr]::Zero -or -not [CmWin32]::IsWindow($TargetHwnd)) { return }
+    if ($state.openTimer -ne $null) {
+        $state.openTimer.Stop()
+        $state.openTimer = $null
+    }
+    [void][CmWin32]::SetForegroundWindow($TargetHwnd)
+    $state.openSeq = @{
+        step = 'wake'
+        hwnd = $TargetHwnd
+        triedOverview = $false
+        wakeRetried = $false
+    }
+    $seqTimer = New-Object System.Windows.Threading.DispatcherTimer
+    $seqTimer.Interval = [TimeSpan]::FromMilliseconds(80)
+    $seqTimer.Add_Tick({
+        param($s, $e)
+        $s.Stop()
+        $seq = $state.openSeq
+        if ($state.shuttingDown -or -not $seq -or -not [CmWin32]::IsWindow($seq.hwnd)) {
+            $state.openTimer = $null
+            return
+        }
+
+        if ($seq.step -eq 'wake') {
+            $probe = Get-UiaInteractiveControls -Hwnd $seq.hwnd -IncludeSamePidPopups $false
+            if (@($probe).Count -eq 0 -and -not $seq.wakeRetried) {
+                $seq.wakeRetried = $true
+                $seq.step = 'scan1'
+                $s.Interval = [TimeSpan]::FromMilliseconds(150)
+                $s.Start()
+                return
+            }
+            $seq.step = 'scan1'
+        }
+
+        if ($seq.step -eq 'scan1') {
+            $t = Find-ContextMeterTarget -Hwnd $seq.hwnd -IncludeSamePidPopups $false -RequireTabOrRightPane $true
+            if ($t) {
+                [void](Invoke-UiaElement -El $t -HoverOnly $false)
+                $state.openTimer = $null
+                return
+            }
+            $p = Find-PluginsTrigger -Hwnd $seq.hwnd
+            if ($p) {
+                [void](Invoke-UiaElement -El $p -HoverOnly $true)
+                $seq.step = 'afterPluginsHover'
+                $s.Interval = [TimeSpan]::FromMilliseconds(200)
+                $s.Start()
+                return
+            }
+            $ov = Find-OverviewToggleButton -Hwnd $seq.hwnd
+            if ($ov) { [void](Invoke-UiaElement -El $ov -HoverOnly $false) } else { [CmWin32]::SendCtrlAltO() }
+            $seq.triedOverview = $true
+            $seq.step = 'afterOverview'
+            $s.Interval = [TimeSpan]::FromMilliseconds(240)
+            $s.Start()
+            return
+        }
+
+        if ($seq.step -eq 'afterPluginsHover') {
+            $t = Find-ContextMeterTarget -Hwnd $seq.hwnd -IncludeSamePidPopups $true -RequireTabOrRightPane $false
+            if ($t) {
+                [void](Invoke-UiaElement -El $t -HoverOnly $false)
+                $state.openTimer = $null
+                return
+            }
+            $p = Find-PluginsTrigger -Hwnd $seq.hwnd
+            if ($p) {
+                [void](Invoke-UiaElement -El $p -HoverOnly $false)
+                $seq.step = 'afterPluginsClick'
+                $s.Interval = [TimeSpan]::FromMilliseconds(200)
+                $s.Start()
+                return
+            }
+            $seq.step = 'tryOverviewOrFallback'
+        }
+
+        if ($seq.step -eq 'afterPluginsClick') {
+            $t = Find-ContextMeterTarget -Hwnd $seq.hwnd -IncludeSamePidPopups $true -RequireTabOrRightPane $false
+            if ($t) {
+                [void](Invoke-UiaElement -El $t -HoverOnly $false)
+                $state.openTimer = $null
+                return
+            }
+            $seq.step = 'tryOverviewOrFallback'
+        }
+
+        if ($seq.step -eq 'tryOverviewOrFallback') {
+            if (-not $seq.triedOverview) {
+                $ov = Find-OverviewToggleButton -Hwnd $seq.hwnd
+                if ($ov) { [void](Invoke-UiaElement -El $ov -HoverOnly $false) } else { [CmWin32]::SendCtrlAltO() }
+                $seq.triedOverview = $true
+                $seq.step = 'afterOverview'
+                $s.Interval = [TimeSpan]::FromMilliseconds(240)
+                $s.Start()
+                return
+            }
+            $seq.step = 'fallback'
+        }
+
+        if ($seq.step -eq 'afterOverview') {
+            $t = Find-ContextMeterTarget -Hwnd $seq.hwnd -IncludeSamePidPopups $true -RequireTabOrRightPane $false
+            if ($t) {
+                [void](Invoke-UiaElement -El $t -HoverOnly $false)
+                $state.openTimer = $null
+                return
+            }
+            $p = Find-PluginsTrigger -Hwnd $seq.hwnd
+            if ($p) {
+                [void](Invoke-UiaElement -El $p -HoverOnly $true)
+                $seq.step = 'afterPluginsHover'
+                $s.Interval = [TimeSpan]::FromMilliseconds(200)
+                $s.Start()
+                return
+            }
+            $seq.step = 'fallback'
+        }
+
+        if ($seq.step -eq 'fallback') {
+            Write-UiaDiag -Hwnd $seq.hwnd
+            [CmWin32]::SendCtrlShiftB()
+            $seq.step = 'afterSidePanelFallback'
+            $s.Interval = [TimeSpan]::FromMilliseconds(200)
+            $s.Start()
+            return
+        }
+
+        if ($seq.step -eq 'afterSidePanelFallback') {
+            $t = Find-ContextMeterTarget -Hwnd $seq.hwnd -IncludeSamePidPopups $false -RequireTabOrRightPane $true
+            if ($t) {
+                [void](Invoke-UiaElement -El $t -HoverOnly $false)
+            }
+            $state.openTimer = $null
+        }
+    })
+    $state.openTimer = $seqTimer
+    $seqTimer.Start()
+}
+
+$menuWin.FindName('BtnMoreInfo').Add_Click({
+    $menuWin.Hide()
+    Start-OpenContextMeterSequence -TargetHwnd $state.lastAgHwnd
+})
+
+$menuWin.FindName('BtnRefresh').Add_Click({
+    Request-Snapshot -ForceQuota $true
+})
+
+$menuWin.FindName('BtnHide').Add_Click({
+    $state.shuttingDown = $true
+    $menuWin.Close()
+    $capsuleWin.Close()
+})
+
+$timer = New-Object System.Windows.Threading.DispatcherTimer
+$timer.Interval = [TimeSpan]::FromMilliseconds(180)
+$timer.Add_Tick({
+    if ($state.shuttingDown) { return }
+
+    if ($parentPid -gt 0) {
+        try {
+            $null = [System.Diagnostics.Process]::GetProcessById($parentPid)
+        } catch {
+            $state.shuttingDown = $true
+            $timer.Stop()
+            $menuWin.Close()
+            $capsuleWin.Close()
+            return
+        }
+    }
+
+    if ($state.pendingTask -ne $null -and $state.pendingTask.IsCompleted) {
+        $t = $state.pendingTask
+        $state.pendingTask = $null
+        if ($t.Status -eq [System.Threading.Tasks.TaskStatus]::RanToCompletion -and $t.Result.IsSuccessStatusCode) {
+            try {
+                $body = $t.Result.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+                $snap = $body | ConvertFrom-Json
+                Update-UiFromSnapshot -snap $snap
+            } catch { }
+        }
+    }
+
+    $fgHwnd = [IntPtr]::Zero
+    $fgProc = ""
+    $fgPid = [CmWin32]::GetForegroundInfo([ref]$fgHwnd, [ref]$fgProc)
+    $selfPid = [System.Diagnostics.Process]::GetCurrentProcess().Id
+
+    if ($fgProc -ieq 'Antigravity' -or $fgProc -ieq 'Antigravity IDE') {
+        $state.lastAgHwnd = $fgHwnd
+        $state.lastAgTitle = [CmWin32]::GetTitle($fgHwnd)
+    }
+
+    $isTargetActive = ($fgProc -ieq 'Antigravity' -or $fgProc -ieq 'Antigravity IDE' -or $fgPid -eq $selfPid)
+    $trackHwnd = $state.lastAgHwnd
+
+    if ($isTargetActive -and $trackHwnd -ne [IntPtr]::Zero -and [CmWin32]::IsWindow($trackHwnd) -and -not [CmWin32]::IsIconic($trackHwnd)) {
+        $rect = New-Object CmWin32+RECT
+        if ([CmWin32]::GetRect($trackHwnd, [ref]$rect)) {
+            if (-not $capsuleWin.IsVisible) {
+                $capsuleWin.Show()
+            }
+            $src = [System.Windows.PresentationSource]::FromVisual($capsuleWin)
+            $scaleX = if ($src -and $src.CompositionTarget) { $src.CompositionTarget.TransformFromDevice.M11 } else { 1.0 }
+            $scaleY = if ($src -and $src.CompositionTarget) { $src.CompositionTarget.TransformFromDevice.M22 } else { 1.0 }
+            $rightDip = $rect.Right * $scaleX
+            $state.lastAgRightDip = $rightDip
+            $capW = if ($capsuleWin.ActualWidth -gt 20) { $capsuleWin.ActualWidth } else { 280.0 }
+            $capsuleWin.Left = [Math]::Max(8.0, $rightDip - $capW - $state.rightMargin)
+            $capsuleWin.Top = ($rect.Top * $scaleY) + $state.topOffset
+            if ($menuWin.IsVisible) {
+                Update-MenuPosition
+            }
+        }
+    } else {
+        if ($menuWin.IsVisible) { $menuWin.Hide() }
+        if ($capsuleWin.IsVisible) { $capsuleWin.Hide() }
+    }
+
+    if (([DateTime]::UtcNow - $state.lastPollAt).TotalMilliseconds -ge 4000 -and ($capsuleWin.IsVisible -or $state.lastPollAt -eq [DateTime]::MinValue)) {
+        Request-Snapshot -ForceQuota $false
+    }
+})
+
+$capsuleWin.Add_Closed({
+    $timer.Stop()
+    if ($state.openTimer -ne $null) {
+        $state.openTimer.Stop()
+        $state.openTimer = $null
+    }
+    $httpClient.Dispose()
+    try { $mutex.ReleaseMutex() } catch { }
+    $mutex.Dispose()
+    [System.Windows.Threading.Dispatcher]::CurrentDispatcher.InvokeShutdown()
+})
+
+$capsuleWin.Left = -32000
+$capsuleWin.Top = -32000
+$capsuleWin.Show()
+$capsuleWin.Hide()
+Request-Snapshot -ForceQuota $false
+$timer.Start()
+
+$app = New-Object System.Windows.Application
+$app.ShutdownMode = [System.Windows.ShutdownMode]::OnExplicitShutdown
+$null = $app.Run()

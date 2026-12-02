@@ -1,0 +1,285 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  analyzeTrajectory,
+  callLsRpc,
+  createTelemetryService,
+  isStrictLoopbackAddress,
+  parseModelsCatalog,
+  parseQuotaSummary,
+  resolveActiveConversation,
+} from './metrics.mjs';
+
+test('isStrictLoopbackAddress accepts loopback host:port and rejects remote hosts', () => {
+  assert.equal(isStrictLoopbackAddress('localhost:54247'), true);
+  assert.equal(isStrictLoopbackAddress('127.0.0.1:5387'), true);
+  assert.equal(isStrictLoopbackAddress('[::1]:5387'), true);
+  assert.equal(isStrictLoopbackAddress('::1:5387'), true);
+
+  assert.equal(isStrictLoopbackAddress('cloudcode-pa.googleapis.com:443'), false);
+  assert.equal(isStrictLoopbackAddress('192.168.1.1:80'), false);
+  assert.equal(isStrictLoopbackAddress('example.com'), false);
+  assert.equal(isStrictLoopbackAddress('http://127.0.0.1:5387'), false);
+  assert.equal(isStrictLoopbackAddress('127.0.0.1:99999'), false);
+  assert.equal(isStrictLoopbackAddress(''), false);
+});
+
+test('callLsRpc rejects non-allowlisted methods and non-loopback addresses', async () => {
+  await assert.rejects(
+    () => callLsRpc('SetCloudCodeURL', {}, { lsAddr: '127.0.0.1:5387', csrfToken: 't' }),
+    /not allowlisted/
+  );
+  await assert.rejects(
+    () =>
+      callLsRpc(
+        'GetUserStatus',
+        {},
+        { lsAddr: 'cloudcode-pa.googleapis.com:443', csrfToken: 't' }
+      ),
+    /non-loopback/
+  );
+});
+
+test('parseModelsCatalog and parseQuotaSummary extract limits and pools accurately', () => {
+  const modelsRes = {
+    response: {
+      models: {
+        'gemini-4-neon-high': {
+          displayName: 'Gemini 4 Neon (High)',
+          maxTokens: 1048576,
+          model: 'MODEL_PLACEHOLDER_M532',
+          quotaInfo: { remainingFraction: 0.8855, resetTime: '2026-12-01T05:00:39Z' },
+          modelExperiments: {
+            experiments: {
+              CASCADE_USE_EXPERIMENT_CHECKPOINTER: {
+                stringValue: JSON.stringify({ max_token_limit: '512000' }),
+              },
+            },
+          },
+        },
+      },
+    },
+  };
+
+  const statusRes = {
+    userStatus: {
+      name: 'Kermit',
+      userTier: { name: 'Google AI Pro' },
+      cascadeModelConfigData: { clientModelConfigs: [] },
+    },
+  };
+
+  const quotaRes = {
+    response: {
+      groups: [
+        {
+          displayName: 'Gemini Models',
+          buckets: [
+            {
+              bucketId: 'gemini-weekly',
+              displayName: 'Weekly Limit Remaining',
+              window: 'weekly',
+              remainingFraction: 0.7853,
+              resetTime: '2026-12-03T07:57:31Z',
+            },
+            {
+              bucketId: 'gemini-5h',
+              displayName: 'Five Hour Limit Remaining',
+              window: '5h',
+              remainingFraction: 0.91114,
+              resetTime: '2026-12-01T05:00:39Z',
+            },
+          ],
+        },
+      ],
+    },
+  };
+
+  const catalog = parseModelsCatalog(modelsRes, statusRes);
+  assert.equal(catalog.MODEL_PLACEHOLDER_M532.displayName, 'Gemini 4 Neon (High)');
+  assert.equal(catalog.MODEL_PLACEHOLDER_M532.compactLimit, 512000);
+  assert.equal(catalog.MODEL_PLACEHOLDER_M532.maxTokens, 1048576);
+
+  const quota = parseQuotaSummary(quotaRes, statusRes);
+  assert.equal(quota.planName, 'Google AI Pro');
+  assert.equal(quota.tightestRemainingPct, 78.5);
+  assert.equal(quota.tightestWindow, 'weekly');
+  assert.equal(quota.groups[0].buckets[1].remainingPct, 91.1);
+});
+
+test('analyzeTrajectory coerces string tokens, computes TPS/TTFT/cache hit and status level', () => {
+  const catalog = {
+    MODEL_PLACEHOLDER_M532: {
+      displayName: 'Gemini 4 Neon (High)',
+      compactLimit: 512000,
+      maxTokens: 1048576,
+    },
+  };
+
+  const traj = {
+    trajectory: {
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: {} },
+        {
+          type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+          metadata: {
+            createdAt: '2026-12-01T02:00:00.000Z',
+            viewableAt: '2026-12-01T02:00:02.000Z',
+            finishedGeneratingAt: '2026-12-01T02:00:06.000Z',
+            modelUsage: {
+              model: 'MODEL_PLACEHOLDER_M532',
+              inputTokens: '10000',
+              cacheReadTokens: '90000',
+              outputTokens: '400',
+              thinkingOutputTokens: '100',
+              responseOutputTokens: '300',
+            },
+          },
+        },
+        {
+          type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+          metadata: {
+            createdAt: '2026-12-01T02:01:00.000Z',
+            viewableAt: '2026-12-01T02:01:01.500Z',
+            finishedGeneratingAt: '2026-12-01T02:01:06.500Z',
+            modelUsage: {
+              model: 'MODEL_PLACEHOLDER_M532',
+              inputTokens: '5000',
+              cacheReadTokens: '145000',
+              outputTokens: '500',
+              thinkingOutputTokens: '150',
+              responseOutputTokens: '350',
+            },
+          },
+        },
+      ],
+    },
+  };
+
+  const result = analyzeTrajectory(traj, catalog);
+  assert.equal(result.latest.contextTokens, 150000);
+  assert.equal(result.latest.cacheHitPct, 96.7);
+  assert.equal(result.latest.ttftSec, 1.5);
+  assert.equal(result.latest.tps, 100);
+  assert.equal(result.latest.statusLevel, 'danger');
+  assert.equal(result.latest.contextPct, 29.3);
+
+  assert.equal(result.sessionTotals.stepCount, 2);
+  assert.equal(result.sessionTotals.uncachedInput, 15000);
+  assert.equal(result.sessionTotals.cacheRead, 235000);
+  assert.equal(result.sessionTotals.output, 900);
+  assert.equal(result.sessionTotals.avgTps, 100);
+  assert.equal(result.sessionTotals.avgTtftSec, 1.75);
+});
+
+test('createTelemetryService enforces 60s quota TTL and 5s manual cooldown', async () => {
+  let now = 1_000_000;
+  const counts = {};
+  const mockRpc = async (method) => {
+    counts[method] = (counts[method] || 0) + 1;
+    if (method === 'RetrieveUserQuotaSummary') return { response: { groups: [] } };
+    if (method === 'GetAvailableModels') return { response: { models: {} } };
+    if (method === 'GetUserStatus') return { userStatus: {} };
+    if (method === 'GetAllCascadeTrajectories') {
+      return {
+        trajectorySummaries: {
+          c1: { summary: 'Test', stepCount: 1, lastModifiedTime: '2026-12-01T00:00:00Z' },
+        },
+      };
+    }
+    if (method === 'GetCascadeTrajectory') return { trajectory: { steps: [] } };
+    throw new Error(`Unexpected ${method}`);
+  };
+
+  const svc = createTelemetryService({
+    rpcFn: mockRpc,
+    nowFn: () => now,
+    lsAddr: '127.0.0.1:5387',
+    csrfToken: 'x',
+  });
+
+  const s1 = await svc.getSnapshot({ cascadeId: 'c1' });
+  assert.equal(s1.quotaCached, false);
+  assert.equal(counts.RetrieveUserQuotaSummary, 1);
+
+  // Within 60s TTL -> cached even if normal poll repeats
+  now += 10_000;
+  const s2 = await svc.getSnapshot({ cascadeId: 'c1' });
+  assert.equal(s2.quotaCached, true);
+  assert.equal(counts.RetrieveUserQuotaSummary, 1);
+
+  // Manual forceQuota within 5s of previous fetch -> blocked by cooldown
+  now = 1_003_000;
+  const s3 = await svc.getSnapshot({ cascadeId: 'c1', forceQuota: true });
+  assert.equal(s3.quotaCached, true);
+  assert.equal(counts.RetrieveUserQuotaSummary, 1);
+
+  // Manual forceQuota after 5s cooldown -> refreshes quota
+  now = 1_006_000;
+  const s4 = await svc.getSnapshot({ cascadeId: 'c1', forceQuota: true });
+  assert.equal(s4.quotaCached, false);
+  assert.equal(counts.RetrieveUserQuotaSummary, 2);
+
+  // Past 60s TTL -> auto refreshes quota
+  now = 1_070_000;
+  const s5 = await svc.getSnapshot({ cascadeId: 'c1' });
+  assert.equal(s5.quotaCached, false);
+  assert.equal(counts.RetrieveUserQuotaSummary, 3);
+});
+
+test('resolveActiveConversation follows explicit ID, windowTitle, running conv, and forceQuota busts traj cache', async () => {
+  const convs = [
+    { id: 'c2', title: 'Rpage 資料更新', status: 'CASCADE_RUN_STATUS_IDLE', lastModifiedTime: '2026-12-02T04:10:00Z' },
+    { id: 'c1', title: 'AI Agent Token 效能極限', status: 'CASCADE_RUN_STATUS_RUNNING', lastModifiedTime: '2026-12-02T04:05:00Z' },
+  ];
+
+  // Explicit requestedId wins
+  assert.equal(resolveActiveConversation(convs, { requestedId: 'c2' }).id, 'c2');
+  // Window title substring wins when no requestedId
+  assert.equal(
+    resolveActiveConversation(convs, { windowTitle: 'Antigravity - Rpage 資料更新' }).id,
+    'c2'
+  );
+  // Running conversation beats idle newer panel heartbeat
+  assert.equal(
+    resolveActiveConversation(convs, { lastPanelCascadeId: 'c2', lastPanelSeenAt: Date.parse('2026-12-02T04:00:00Z') }).id,
+    'c1'
+  );
+
+  // forceQuota busts trajectory cache even within trajTtlMs (2s)
+  let now = 2_000_000;
+  let trajCalls = 0;
+  let listCalls = 0;
+  const svc = createTelemetryService({
+    nowFn: () => now,
+    lsAddr: '127.0.0.1:5387',
+    csrfToken: 'x',
+    rpcFn: async (method) => {
+      if (method === 'RetrieveUserQuotaSummary') return { response: { groups: [] } };
+      if (method === 'GetAvailableModels') return { response: { models: {} } };
+      if (method === 'GetUserStatus') return { userStatus: {} };
+      if (method === 'GetAllCascadeTrajectories') {
+        listCalls++;
+        return { trajectorySummaries: { c1: { summary: 'A', stepCount: 1, lastModifiedTime: '2026-12-02T04:00:00Z' } } };
+      }
+      if (method === 'GetCascadeTrajectory') {
+        trajCalls++;
+        return { trajectory: { steps: [] } };
+      }
+      throw new Error(method);
+    },
+  });
+
+  await svc.getSnapshot({ cascadeId: 'c1', source: 'panel' });
+  assert.equal(listCalls, 1);
+  assert.equal(trajCalls, 1);
+
+  now += 500; // within 2s trajTtlMs
+  await svc.getSnapshot({ source: 'overlay' });
+  assert.equal(listCalls, 1);
+  assert.equal(trajCalls, 1);
+
+  await svc.getSnapshot({ source: 'overlay', forceQuota: true });
+  assert.equal(listCalls, 2);
+  assert.equal(trajCalls, 2);
+});

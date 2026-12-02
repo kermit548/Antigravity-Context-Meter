@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Context &amp; Token Meter</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Capsule Bar (antigravity-context-viewer style) -->
+    <header class="capsule-bar" id="capsuleBar">
+      <div class="capsule-left">
+        <div class="ring-wrap" title="上下文使用比例">
+          <svg class="ring-svg" viewBox="0 0 36 36">
+            <circle class="ring-bg" cx="18" cy="18" r="15" />
+            <circle class="ring-fg" id="capsuleRingFg" cx="18" cy="18" r="15" stroke-dasharray="94.25" stroke-dashoffset="94.25" />
+          </svg>
+          <span class="ring-text" id="capsuleCtxPct">--%</span>
+        </div>
+        <div class="capsule-meta">
+          <div class="capsule-model" id="capsuleModel">載入中…</div>
+          <div class="capsule-sub">
+            <span class="chip" id="capsuleTps">-- tok/s</span>
+            <span class="chip" id="capsuleTtft">TTFT --</span>
+            <span class="chip" id="capsuleQuota">額度 --</span>
+          </div>
+        </div>
+      </div>
+      <div class="capsule-actions">
+        <span class="rpc-badge" title="僅經由 127.0.0.1 本機迴路與官方 language_server 通訊">127.0.0.1 RPC</span>
+        <button class="pill-btn hidden" id="overlayToggleBtn" type="button" title="切換右上角原生懸浮迷你狀態列">懸浮列</button>
+        <button class="icon-btn" id="refreshQuotaBtn" type="button" title="手動重新整理官方額度（5 秒冷卻）">↻</button>
+      </div>
+    </header>
+
+    <!-- Conversation Selector -->
+    <section class="conv-bar">
+      <label class="conv-label" for="convSelect">監控對話</label>
+      <select class="conv-select" id="convSelect"></select>
+    </section>
+
+    <div class="error-banner hidden" id="errorBanner"></div>
+
+    <!-- Card 1: Context Window -->
+    <section class="card" id="contextCard">
+      <div class="card-head">
+        <h2>上下文視窗</h2>
+        <span class="status-pill safe" id="ctxStatusPill">安全值</span>
+      </div>
+      <div class="ctx-numbers">
+        <strong id="ctxUsedText">0</strong>
+        <span class="muted" id="ctxBudgetText">/ 256,000（模型上限 1,048,576）</span>
+      </div>
+      <div class="progress-track">
+        <div class="progress-fill safe" id="ctxProgressFill" style="width: 0%"></div>
+      </div>
+      <div class="split-meta">
+        <span>未快取輸入：<strong id="ctxUncached">0</strong></span>
+        <span>快取命中：<strong id="ctxCacheRead">0</strong>（<strong id="ctxCacheRate">0%</strong>）</span>
+      </div>
+      <div class="split-track">
+        <div class="split-uncached" id="splitUncachedBar" style="width: 0%"></div>
+        <div class="split-cached" id="splitCachedBar" style="width: 0%"></div>
+      </div>
+    </section>
+
+    <!-- Card 2: Speed & Token Totals -->
+    <section class="card">
+      <div class="card-head">
+        <h2>生成速度與累積用量</h2>
+        <span class="muted" id="sessionStepCount">0 輪回應</span>
+      </div>
+      <div class="kpi-grid">
+        <div class="kpi-tile">
+          <div class="kpi-label">最新速度</div>
+          <div class="kpi-val" id="kpiLatestTps">--</div>
+        </div>
+        <div class="kpi-tile">
+          <div class="kpi-label">首字延遲 (TTFT)</div>
+          <div class="kpi-val" id="kpiLatestTtft">--</div>
+        </div>
+        <div class="kpi-tile">
+          <div class="kpi-label">會話均速</div>
+          <div class="kpi-val" id="kpiAvgTps">--</div>
+        </div>
+        <div class="kpi-tile">
+          <div class="kpi-label">總計 Token</div>
+          <div class="kpi-val" id="kpiTotalTokens">0</div>
+        </div>
+      </div>
+      <div class="token-breakdown">
+        <span>未快取：<strong id="sumUncached">0</strong></span>
+        <span>快取讀：<strong id="sumCache">0</strong></span>
+        <span>思考：<strong id="sumThinking">0</strong></span>
+        <span>輸出：<strong id="sumOutput">0</strong></span>
+      </div>
+      <details class="steps-details">
+        <summary>近期輪次明細（最新 12 筆）</summary>
+        <div class="table-wrap">
+          <table class="steps-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>模型</th>
+                <th>上下文</th>
+                <th>快取</th>
+                <th>輸出</th>
+                <th>TTFT</th>
+                <th>TPS</th>
+              </tr>
+            </thead>
+            <tbody id="stepsTbody"></tbody>
+          </table>
+        </div>
+      </details>
+    </section>
+
+    <!-- Card 3: Official Quota Pools -->
+    <section class="card">
+      <div class="card-head">
+        <h2>官方配額池</h2>
+        <span class="muted" id="quotaPlanText">--</span>
+      </div>
+      <div id="quotaGroups"></div>
+      <div class="card-foot" id="quotaMetaFoot">快取 60 秒・僅走 127.0.0.1 本機 RPC</div>
+    </section>
+  </div>
+
+  <script src="/preload.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>
