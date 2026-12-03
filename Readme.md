@@ -6,6 +6,14 @@
 
 ---
 
+## 實際執行畫面
+
+| 側邊統計面板 | Windows 桌面浮動視窗 |
+| --- | --- |
+| ![Panel](./assets/screenshot-panel.png) | ![Overlay](./assets/screenshot-overlay.png) |
+
+---
+
 ## 一、實作功能
 
 ### 1.1 本機唯讀 RPC 遙測核心（`sidecars/panel/metrics.mjs`）

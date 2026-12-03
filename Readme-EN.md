@@ -6,6 +6,14 @@ An official Google Antigravity Sidecar UI plugin (`context-meter`) that monitors
 
 ---
 
+## Screenshots
+
+| Side Statistics Panel | Windows Desktop Floating Overlay |
+| --- | --- |
+| ![Panel](./assets/screenshot-panel.png) | ![Overlay](./assets/screenshot-overlay.png) |
+
+---
+
 ## 1. Implemented Features
 
 ### 1.1 Local Read-Only RPC Telemetry Core (`sidecars/panel/metrics.mjs`)
