@@ -1,9 +1,23 @@
 const POLL_INTERVAL_MS = 4000;
+const USAGE_POLL_INTERVAL_MS = 30_000;
 const RING_CIRCUMFERENCE = 94.25;
+const MODEL_COLORS = [
+  '#3b82f6',
+  '#a855f7',
+  '#10b981',
+  '#f59e0b',
+  '#ec4899',
+  '#06b6d4',
+  '#6366f1',
+  '#ef4444',
+];
 
 let selectedConversationId = window.sidecar?.conversationId || '';
+let selectedUsageWindow = '24h';
 let pollTimer = null;
+let usagePollTimer = null;
 let inFlight = false;
+let usageReqSeq = 0;
 
 const el = (id) => document.getElementById(id);
 
@@ -258,18 +272,135 @@ async function fetchSnapshot(forceQuota = false) {
   }
 }
 
+function renderUsageDistribution(data) {
+  const listEl = el('usageDistList');
+  const footEl = el('usageDistFoot');
+  listEl.textContent = '';
+
+  const models = Array.isArray(data?.models) ? data.models : [];
+  if (!models.length) {
+    const empty = document.createElement('div');
+    empty.className = 'muted';
+    empty.textContent = '此統計期間尚無模型用量紀錄';
+    listEl.appendChild(empty);
+  } else {
+    models.forEach((m, idx) => {
+      const color = MODEL_COLORS[idx % MODEL_COLORS.length];
+      const item = document.createElement('div');
+      item.className = 'dist-item';
+
+      const head = document.createElement('div');
+      head.className = 'dist-head';
+
+      const nameWrap = document.createElement('span');
+      nameWrap.className = 'dist-name';
+
+      const dot = document.createElement('span');
+      dot.className = 'dist-dot';
+      dot.style.background = color;
+
+      const nameText = document.createElement('span');
+      nameText.className = 'dist-name-text';
+      nameText.textContent = m.modelLabel || m.modelId || 'Unknown';
+
+      nameWrap.appendChild(dot);
+      nameWrap.appendChild(nameText);
+
+      const valWrap = document.createElement('span');
+      valWrap.className = 'dist-val';
+      valWrap.textContent = `${fmtCompactTokens(m.totalTokens)} `;
+
+      const pctSpan = document.createElement('span');
+      pctSpan.className = 'dist-val-pct';
+      pctSpan.textContent = `(${m.sharePct ?? 0}%)`;
+      valWrap.appendChild(pctSpan);
+
+      head.appendChild(nameWrap);
+      head.appendChild(valWrap);
+
+      const track = document.createElement('div');
+      track.className = 'dist-track';
+
+      const fill = document.createElement('div');
+      fill.className = 'dist-fill';
+      const pctNum = Math.max(0, Math.min(100, Number(m.sharePct) || 0));
+      fill.style.width = pctNum > 0 ? `max(3px, ${pctNum}%)` : '0%';
+      fill.style.background = color;
+      track.appendChild(fill);
+
+      const sub = document.createElement('div');
+      sub.className = 'dist-sub';
+      const parts = [
+        `呼叫 ${fmtInt(m.calls)} 次`,
+        `輸入 ${fmtCompactTokens(m.inputTokens)}`,
+        `快取 ${fmtCompactTokens(m.cacheReadTokens)}`,
+        `輸出 ${fmtCompactTokens(m.outputTokens)}`,
+      ];
+      for (const text of parts) {
+        const span = document.createElement('span');
+        span.textContent = text;
+        sub.appendChild(span);
+      }
+
+      item.appendChild(head);
+      item.appendChild(track);
+      item.appendChild(sub);
+      listEl.appendChild(item);
+    });
+  }
+
+  const totalText = fmtCompactTokens(data?.totalTokens || 0);
+  const callsText = fmtInt(data?.totalCalls || 0);
+  const convsText = fmtInt(data?.conversationCount || 0);
+  const skipNote = data?.skippedConversations > 0 ? `・略過 ${data.skippedConversations} 筆異常對話` : '';
+  footEl.textContent = `合計 ${totalText}・${callsText} 次呼叫・${convsText} 個對話${skipNote}・本機留存統計`;
+}
+
+async function fetchUsageDistribution(force = false) {
+  const seq = ++usageReqSeq;
+  try {
+    const fetcher = window.sidecar?.fetch || fetch;
+    const res = await fetcher('/api/usage-distribution', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ window: selectedUsageWindow, force }),
+    });
+    const data = await res.json();
+    if (seq !== usageReqSeq) return;
+    if (!res.ok || data?.error) {
+      throw new Error(data?.error || `HTTP ${res.status}`);
+    }
+    renderUsageDistribution(data);
+  } catch (err) {
+    if (seq !== usageReqSeq) return;
+    const listEl = el('usageDistList');
+    listEl.textContent = '';
+    const errDiv = document.createElement('div');
+    errDiv.className = 'muted';
+    errDiv.textContent = `用量分佈讀取失敗：${err?.message || err}`;
+    listEl.appendChild(errDiv);
+  }
+}
+
 function startPolling() {
   stopPolling();
   if (document.hidden) return;
   pollTimer = setInterval(() => {
     if (!document.hidden) void fetchSnapshot(false);
   }, POLL_INTERVAL_MS);
+  usagePollTimer = setInterval(() => {
+    if (!document.hidden) void fetchUsageDistribution(false);
+  }, USAGE_POLL_INTERVAL_MS);
 }
 
 function stopPolling() {
   if (pollTimer) {
     clearInterval(pollTimer);
     pollTimer = null;
+  }
+  if (usagePollTimer) {
+    clearInterval(usagePollTimer);
+    usagePollTimer = null;
   }
 }
 
@@ -280,6 +411,21 @@ el('convSelect').addEventListener('change', (e) => {
 
 el('refreshQuotaBtn').addEventListener('click', () => {
   void fetchSnapshot(true);
+  void fetchUsageDistribution(true);
+});
+
+el('usageRangeTabs').addEventListener('click', (e) => {
+  const btn = e.target.closest('.range-tab');
+  if (!btn) return;
+  const win = btn.dataset.window;
+  if (!win || win === selectedUsageWindow) return;
+  selectedUsageWindow = win;
+  for (const tab of el('usageRangeTabs').querySelectorAll('.range-tab')) {
+    const active = tab.dataset.window === win;
+    tab.classList.toggle('active', active);
+    tab.setAttribute('aria-selected', String(active));
+  }
+  void fetchUsageDistribution(false);
 });
 
 async function callOverlay(action) {
@@ -313,11 +459,13 @@ document.addEventListener('visibilitychange', () => {
     stopPolling();
   } else {
     void fetchSnapshot(false);
+    void fetchUsageDistribution(false);
     void callOverlay('status');
     startPolling();
   }
 });
 
 void fetchSnapshot(false);
+void fetchUsageDistribution(false);
 void callOverlay('status');
 startPolling();

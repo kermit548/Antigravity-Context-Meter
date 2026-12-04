@@ -16,6 +16,12 @@ export const ALLOWED_LS_METHODS = Object.freeze(
 export const QUOTA_TTL_MS = 60_000;
 export const MANUAL_COOLDOWN_MS = 5_000;
 export const TRAJ_TTL_MS = 2_000;
+export const USAGE_TTL_MS = 30_000;
+export const USAGE_WINDOWS_MS = Object.freeze({
+  '5h': 5 * 3_600_000,
+  '24h': 24 * 3_600_000,
+  '7d': 7 * 24 * 3_600_000,
+});
 export const CONTEXT_WARN_TOKENS = 80_000;
 export const CONTEXT_DANGER_TOKENS = 140_000;
 
@@ -349,6 +355,90 @@ export function analyzeTrajectory(trajectoryRes, modelCatalog = {}) {
   };
 }
 
+/**
+ * Extracts lightweight per-step token records from a GetCascadeTrajectory response.
+ */
+export function extractUsageSteps(trajectoryRes) {
+  const steps = trajectoryRes?.trajectory?.steps || trajectoryRes?.steps || [];
+  const out = [];
+  for (const step of steps) {
+    if (step?.type !== 'CORTEX_STEP_TYPE_PLANNER_RESPONSE') continue;
+    const meta = step?.metadata;
+    const usage = meta?.modelUsage;
+    if (!usage || typeof usage !== 'object') continue;
+    const ts = Date.parse(meta?.createdAt || '');
+    if (!Number.isFinite(ts)) continue;
+    out.push({
+      ts,
+      modelId: String(usage.model || meta.generatorModel || '').trim() || 'Unknown',
+      inputTokens: toFiniteNumber(usage.inputTokens),
+      cacheReadTokens: toFiniteNumber(usage.cacheReadTokens),
+      outputTokens: toFiniteNumber(usage.outputTokens),
+    });
+  }
+  return out;
+}
+
+/**
+ * Aggregates cross-conversation token usage by model within [cutoffMs, nowMs], sorted descending.
+ */
+export function aggregateModelUsage(conversationStepsList, { cutoffMs, nowMs, modelCatalog = {} }) {
+  const byModel = new Map();
+  let totalCalls = 0;
+  let totalTokens = 0;
+  let conversationCount = 0;
+
+  for (const steps of conversationStepsList || []) {
+    let matchedConv = false;
+    for (const s of steps || []) {
+      if (!Number.isFinite(s?.ts) || s.ts < cutoffMs || s.ts > nowMs) continue;
+      matchedConv = true;
+      const modelId = String(s.modelId || 'Unknown');
+      const inputTokens = toFiniteNumber(s.inputTokens);
+      const cacheReadTokens = toFiniteNumber(s.cacheReadTokens);
+      const outputTokens = toFiniteNumber(s.outputTokens);
+      const stepTotal = inputTokens + cacheReadTokens + outputTokens;
+
+      let bucket = byModel.get(modelId);
+      if (!bucket) {
+        bucket = {
+          modelId,
+          modelLabel: modelCatalog[modelId]?.displayName || modelId,
+          calls: 0,
+          inputTokens: 0,
+          cacheReadTokens: 0,
+          outputTokens: 0,
+          totalTokens: 0,
+        };
+        byModel.set(modelId, bucket);
+      }
+      bucket.calls += 1;
+      bucket.inputTokens += inputTokens;
+      bucket.cacheReadTokens += cacheReadTokens;
+      bucket.outputTokens += outputTokens;
+      bucket.totalTokens += stepTotal;
+
+      totalCalls += 1;
+      totalTokens += stepTotal;
+    }
+    if (matchedConv) conversationCount += 1;
+  }
+
+  const models = Array.from(byModel.values())
+    .sort((a, b) => b.totalTokens - a.totalTokens || b.calls - a.calls || a.modelLabel.localeCompare(b.modelLabel))
+    .map((m) => ({
+      ...m,
+      sharePct: totalTokens > 0 ? Math.round((m.totalTokens / totalTokens) * 1000) / 10 : 0,
+    }));
+
+  return {
+    totalTokens,
+    totalCalls,
+    conversationCount,
+    models,
+  };
+}
+
 function parseTrajectoryList(allTrajRes) {
   const summaries = allTrajRes?.trajectorySummaries || {};
   return Object.entries(summaries)
@@ -427,9 +517,12 @@ export function createTelemetryService({
   quotaTtlMs = QUOTA_TTL_MS,
   manualCooldownMs = MANUAL_COOLDOWN_MS,
   trajTtlMs = TRAJ_TTL_MS,
+  usageTtlMs = USAGE_TTL_MS,
 } = {}) {
   let quotaCache = null; // { fetchedAtMs, catalog, quota }
   const trajCache = new Map(); // cascadeId -> { fetchedAtMs, raw }
+  const convStepsCache = new Map(); // cascadeId -> { lastModifiedTime, stepCount, steps }
+  const usageCache = new Map(); // window -> { fetchedAtMs, data }
   let allTrajCache = null; // { fetchedAtMs, list }
   let lastPanelCascadeId = '';
   let lastPanelSeenAt = 0;
@@ -490,6 +583,7 @@ export function createTelemetryService({
     if (forceQuota) {
       allTrajCache = null;
       trajCache.clear();
+      usageCache.clear();
     }
 
     const [quotaState, conversations] = await Promise.all([
@@ -523,5 +617,92 @@ export function createTelemetryService({
     };
   }
 
-  return { getSnapshot };
+  async function getUsageDistribution({ window = '24h', force = false } = {}) {
+    const winKey = Object.hasOwn(USAGE_WINDOWS_MS, window) ? window : '24h';
+    const nowMs = nowFn();
+
+    if (force) {
+      allTrajCache = null;
+      usageCache.clear();
+    } else {
+      const cached = usageCache.get(winKey);
+      if (cached && nowMs - cached.fetchedAtMs < usageTtlMs) {
+        return { ...cached.data, cached: true };
+      }
+    }
+
+    const [quotaState, conversations] = await Promise.all([
+      getQuotaState(false, nowMs),
+      getConversationList(nowMs),
+    ]);
+
+    const cutoffMs = nowMs - USAGE_WINDOWS_MS[winKey];
+    const candidates = conversations.filter((c) => {
+      const modMs = Date.parse(c.lastModifiedTime || '');
+      return !Number.isFinite(modMs) || modMs >= cutoffMs;
+    });
+
+    const stepsLists = [];
+    const toFetch = [];
+    for (const conv of candidates) {
+      const cached = convStepsCache.get(conv.id);
+      if (
+        cached &&
+        conv.lastModifiedTime &&
+        cached.lastModifiedTime === conv.lastModifiedTime &&
+        cached.stepCount === conv.stepCount
+      ) {
+        stepsLists.push(cached.steps);
+      } else {
+        toFetch.push(conv);
+      }
+    }
+
+    let skippedConversations = 0;
+    const BATCH_SIZE = 4;
+    for (let i = 0; i < toFetch.length; i += BATCH_SIZE) {
+      const batch = toFetch.slice(i, i + BATCH_SIZE);
+      const settled = await Promise.allSettled(
+        batch.map(async (conv) => {
+          const raw = await invoke('GetCascadeTrajectory', { cascadeId: conv.id });
+          const steps = extractUsageSteps(raw);
+          // shortcut: cap in-memory cache at 300 conversations; replace with LRU if users exceed 300 weekly chats
+          if (convStepsCache.size >= 300 && !convStepsCache.has(conv.id)) {
+            convStepsCache.delete(convStepsCache.keys().next().value);
+          }
+          convStepsCache.set(conv.id, {
+            lastModifiedTime: conv.lastModifiedTime,
+            stepCount: conv.stepCount,
+            steps,
+          });
+          return steps;
+        })
+      );
+      for (const res of settled) {
+        if (res.status === 'fulfilled') {
+          stepsLists.push(res.value);
+        } else {
+          skippedConversations += 1;
+        }
+      }
+    }
+
+    const agg = aggregateModelUsage(stepsLists, {
+      cutoffMs,
+      nowMs,
+      modelCatalog: quotaState.catalog,
+    });
+
+    const data = {
+      window: winKey,
+      fetchedAt: new Date(nowMs).toISOString(),
+      cached: false,
+      skippedConversations,
+      ...agg,
+    };
+    usageCache.set(winKey, { fetchedAtMs: nowMs, data });
+    return data;
+  }
+
+  return { getSnapshot, getUsageDistribution };
 }

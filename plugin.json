@@ -1,7 +1,7 @@
 {
   "name": "context-meter",
   "displayName": "Context & Token Meter",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Zero-risk local loopback RPC monitor for context window, generation speed (TPS/TTFT), token usage, and official quota pools.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

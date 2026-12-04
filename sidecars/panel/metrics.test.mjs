@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  aggregateModelUsage,
   analyzeTrajectory,
   callLsRpc,
   createTelemetryService,
+  extractUsageSteps,
   isStrictLoopbackAddress,
   parseModelsCatalog,
   parseQuotaSummary,
@@ -282,4 +284,141 @@ test('resolveActiveConversation follows explicit ID, windowTitle, running conv, 
   await svc.getSnapshot({ source: 'overlay', forceQuota: true });
   assert.equal(listCalls, 2);
   assert.equal(trajCalls, 2);
+});
+
+test('extractUsageSteps and aggregateModelUsage filter by time window and sort descending by totalTokens', () => {
+  const nowMs = Date.parse('2026-12-05T00:00:00Z');
+  const catalog = {
+    M_NEON: { displayName: 'Gemini 4 Neon (High)' },
+    M_OPUS: { displayName: 'Claude Opus' },
+  };
+
+  const convA = extractUsageSteps({
+    trajectory: {
+      steps: [
+        {
+          type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+          metadata: {
+            createdAt: '2026-12-04T22:00:00Z', // 2h ago (in 5h, 24h, 7d)
+            modelUsage: { model: 'M_NEON', inputTokens: '1000', cacheReadTokens: '4000', outputTokens: '500' },
+          },
+        },
+        {
+          type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+          metadata: {
+            createdAt: '2026-12-04T12:00:00Z', // 12h ago (in 24h, 7d only)
+            modelUsage: { model: 'M_OPUS', inputTokens: '2000', cacheReadTokens: '8000', outputTokens: '1000' },
+          },
+        },
+      ],
+    },
+  });
+
+  const convB = extractUsageSteps({
+    trajectory: {
+      steps: [
+        {
+          type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+          metadata: {
+            createdAt: '2026-12-01T00:00:00Z', // 4d ago (in 7d only)
+            modelUsage: { model: 'M_NEON', inputTokens: '5000', cacheReadTokens: '15000', outputTokens: '2000' },
+          },
+        },
+      ],
+    },
+  });
+
+  const r5h = aggregateModelUsage([convA, convB], {
+    cutoffMs: nowMs - 5 * 3_600_000,
+    nowMs,
+    modelCatalog: catalog,
+  });
+  assert.equal(r5h.totalTokens, 5500);
+  assert.equal(r5h.totalCalls, 1);
+  assert.equal(r5h.conversationCount, 1);
+  assert.equal(r5h.models[0].modelLabel, 'Gemini 4 Neon (High)');
+  assert.equal(r5h.models[0].sharePct, 100);
+
+  const r24h = aggregateModelUsage([convA, convB], {
+    cutoffMs: nowMs - 24 * 3_600_000,
+    nowMs,
+    modelCatalog: catalog,
+  });
+  assert.equal(r24h.totalTokens, 16500);
+  assert.equal(r24h.totalCalls, 2);
+  assert.equal(r24h.conversationCount, 1);
+  assert.equal(r24h.models[0].modelLabel, 'Claude Opus'); // 11000 > 5500
+  assert.equal(r24h.models[0].sharePct, 66.7);
+  assert.equal(r24h.models[1].modelLabel, 'Gemini 4 Neon (High)');
+  assert.equal(r24h.models[1].sharePct, 33.3);
+
+  const r7d = aggregateModelUsage([convA, convB], {
+    cutoffMs: nowMs - 7 * 24 * 3_600_000,
+    nowMs,
+    modelCatalog: catalog,
+  });
+  assert.equal(r7d.totalTokens, 38500);
+  assert.equal(r7d.conversationCount, 2);
+  assert.equal(r7d.models[0].modelLabel, 'Gemini 4 Neon (High)'); // 27500 > 11000
+  assert.equal(r7d.models[0].calls, 2);
+});
+
+test('getUsageDistribution skips old conversations, reuses step cache, and tolerates single RPC failure', async () => {
+  const now = Date.parse('2026-12-05T00:00:00Z');
+  const trajCalls = [];
+
+  const svc = createTelemetryService({
+    nowFn: () => now,
+    lsAddr: '127.0.0.1:5387',
+    csrfToken: 'x',
+    rpcFn: async (method, body) => {
+      if (method === 'RetrieveUserQuotaSummary') return { response: { groups: [] } };
+      if (method === 'GetAvailableModels') {
+        return { response: { models: { M1: { model: 'M1', displayName: 'Model One' } } } };
+      }
+      if (method === 'GetUserStatus') return { userStatus: {} };
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            recentOk: { summary: 'Ok', stepCount: 2, lastModifiedTime: '2026-12-04T23:00:00Z' },
+            recentBroken: { summary: 'Err', stepCount: 1, lastModifiedTime: '2026-12-04T22:00:00Z' },
+            oldConv: { summary: 'Old', stepCount: 5, lastModifiedTime: '2026-11-01T00:00:00Z' },
+          },
+        };
+      }
+      if (method === 'GetCascadeTrajectory') {
+        trajCalls.push(body.cascadeId);
+        if (body.cascadeId === 'recentBroken') throw new Error('boom');
+        return {
+          trajectory: {
+            steps: [
+              {
+                type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+                metadata: {
+                  createdAt: '2026-12-04T23:00:00Z',
+                  modelUsage: { model: 'M1', inputTokens: '500', cacheReadTokens: '1500', outputTokens: '200' },
+                },
+              },
+            ],
+          },
+        };
+      }
+      throw new Error(method);
+    },
+  });
+
+  const d24 = await svc.getUsageDistribution({ window: '24h' });
+  assert.equal(d24.cached, false);
+  assert.equal(d24.skippedConversations, 1);
+  assert.equal(d24.totalTokens, 2200);
+  assert.equal(d24.models[0].modelLabel, 'Model One');
+  assert.equal(trajCalls.includes('oldConv'), false);
+
+  // Switching to 5h reuses convStepsCache for recentOk (no redundant RPC for recentOk)
+  const callsBefore5h = trajCalls.filter((id) => id === 'recentOk').length;
+  const d5 = await svc.getUsageDistribution({ window: '5h' });
+  const callsAfter5h = trajCalls.filter((id) => id === 'recentOk').length;
+  assert.equal(callsBefore5h, 1);
+  assert.equal(callsAfter5h, 1);
+  assert.equal(d5.totalTokens, 2200);
 });

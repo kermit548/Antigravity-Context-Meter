@@ -125,6 +125,22 @@
       <div id="quotaGroups"></div>
       <div class="card-foot" id="quotaMetaFoot">快取 60 秒・僅走 127.0.0.1 本機 RPC</div>
     </section>
+
+    <!-- Card 4: Model Usage Distribution -->
+    <section class="card" id="usageDistCard">
+      <div class="card-head">
+        <h2>各模型用量分佈</h2>
+        <div class="range-tabs" id="usageRangeTabs" role="tablist" aria-label="統計期間">
+          <button class="range-tab" type="button" data-window="5h" role="tab" aria-selected="false">5 小時</button>
+          <button class="range-tab active" type="button" data-window="24h" role="tab" aria-selected="true">24 小時</button>
+          <button class="range-tab" type="button" data-window="7d" role="tab" aria-selected="false">7 天</button>
+        </div>
+      </div>
+      <div class="dist-list" id="usageDistList">
+        <div class="muted">載入中…</div>
+      </div>
+      <div class="card-foot" id="usageDistFoot">本機留存對話統計・僅走 127.0.0.1 本機 RPC</div>
+    </section>
   </div>
 
   <script src="/preload.js"></script>

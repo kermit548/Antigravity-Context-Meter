@@ -103,6 +103,13 @@ app.api('/api/refresh-quota', async (data) => {
   });
 });
 
+app.api('/api/usage-distribution', async (data) => {
+  return telemetryService.getUsageDistribution({
+    window: data?.window || '24h',
+    force: Boolean(data?.force),
+  });
+});
+
 app.api('/api/overlay', async (data) => {
   const action = String(data?.action || 'status');
   if (action === 'start') return overlayManager.start();
