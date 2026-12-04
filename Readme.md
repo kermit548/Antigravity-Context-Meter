@@ -1,4 +1,4 @@
-# Antigravity 上下文與 token 用量面板
+# Antigravity 上下文與 token 用量面板（v0.2.0）
 
 **語言 / Language**：繁體中文 | [English](Readme-EN.md)
 
@@ -32,6 +32,8 @@
 - **配額節流與對話追隨**：
   - 配額查詢內建 60 秒快取 TTL 與 5 秒手動重新整理冷卻時間。
   - 依序透過明確指定 ID、視窗標題比對、面板心跳與執行中狀態自動追隨目前作用中對話；手動重新整理時同步清除軌跡快取。
+- **跨對話各模型用量分佈（v0.2.0 新增）**：
+  - 支援 `5 小時`、`24 小時`、`7 天` 區間聚合本機留存對話的各模型消耗（依總 Token 由多到少排序，統計呼叫次數、未快取輸入、快取讀取與輸出），並以 `(lastModifiedTime, stepCount)` 快取對話步驟以降低重複 RPC 負載。
 
 ### 1.2 三層互動介面
 
@@ -39,7 +41,7 @@
 | --- | --- | --- |
 | 桌面懸浮狀態膠囊（紅框） | `sidecars/panel/overlay.ps1` | Windows 原生 WPF 懸浮膠囊，自動吸附於 Antigravity 視窗右上角（最小化按鈕左側，支援右鍵拖曳調位），僅在 Antigravity 作用中顯示。即時顯示最緊縮配額池百分比與週期（`5h` / `7d`）、上下文使用率、即時 `tok/s` 與累計 Token。 |
 | 精簡資訊下拉面板（橘框） | `sidecars/panel/overlay.ps1` | 左鍵點擊懸浮膠囊展開。支援「自動跟隨目前對話」與手動切換對話選單、7 項核心數據總覽、`重新整理（對話＋額度）`、`隱藏懸浮列`，以及透過 Windows UI Automation 喚出右側輔助面板中的 `Context Meter` 分頁。 |
-| 原生右側輔助面板（`AUX_PANE`） | `sidecars/panel/index.html`、`app.js`、`styles.css` | 整合於 Antigravity 右側邊欄的完整儀表板，提供懸浮列開關、對話切換、上下文進度與快取拆解條、最近 12 步請求明細表，以及各模型 `5h` 與每週配額重置倒數。 |
+| 原生右側輔助面板（`AUX_PANE`） | `sidecars/panel/index.html`、`app.js`、`styles.css` | 整合於 Antigravity 右側邊欄的完整儀表板，提供懸浮列開關、對話切換、上下文進度與快取拆解條、最近 12 步請求明細表、各模型 `5h` 與每週配額重置倒數，以及 `5 小時` / `24 小時` / `7 天` 各模型用量分佈排行。 |
 
 ### 1.3 儲存庫目錄結構
 
@@ -56,7 +58,7 @@ Antigravity-Context-Meter/
         ├── sidecar.json        # Sidecar AUX_PANE 宣告
         ├── main.mjs            # Node.js 本機 HTTP 伺服器與 Windows 懸浮列管理
         ├── metrics.mjs         # 127.0.0.1 RPC 客戶端與遙測計算模組
-        ├── metrics.test.mjs    # 6 項核心單元測試
+        ├── metrics.test.mjs    # 8 項核心單元測試
         ├── index.html          # 右側輔助面板頁面
         ├── styles.css          # 面板樣式
         ├── app.js              # 前端輪詢與渲染邏輯
@@ -89,7 +91,7 @@ Antigravity-Context-Meter/
   node --test sidecars/panel/metrics.test.mjs
   powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File sidecars/panel/overlay.ps1 -DryRun
   ```
-  預期輸出為 `6` 項測試全數通過，且 `-DryRun` 輸出 `OVERLAY_DRYRUN_OK`。
+  預期輸出為 `8` 項測試全數通過，且 `-DryRun` 輸出 `OVERLAY_DRYRUN_OK`。
 - **啟用外掛**：通知使用者前往 Antigravity 的 **Customizations > Installed** 啟用 **Context & Token Meter**（若原本已啟用，需先停用再重新啟用或重開 Antigravity 以重新載入 Sidecar）。
 
 ---
