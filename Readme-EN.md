@@ -1,4 +1,4 @@
-# Antigravity Context & Token Meter (v0.2.0)
+# Antigravity Context & Token Meter (v0.3.0)
 
 **Language / 語言**：[繁體中文](Readme.md) | English
 
@@ -32,16 +32,19 @@ An official Google Antigravity Sidecar UI plugin (`context-meter`) that monitors
 - **Quota Throttling & Active Conversation Tracking**:
   - Enforces a 60-second quota cache TTL and a 5-second manual refresh cooldown.
   - Resolves the active conversation automatically via explicit ID, window title matching, panel heartbeat, and running status; manual refresh also invalidates trajectory caches.
-- **Per-Model Usage Distribution (New in v0.2.0)**:
-  - Aggregates cross-conversation token consumption across `5h`, `24h`, and `7d` windows sorted descending by total tokens (calls, uncached input, cache read, and output), caching parsed steps by `(lastModifiedTime, stepCount)` to avoid redundant RPC calls.
+- **Per-Model Usage Distribution & API Cost Estimation (v0.2.0–v0.3.0)**:
+  - Aggregates cross-conversation token consumption across `5h`, `24h`, `7d`, and `30d` windows sorted descending by total tokens (calls, uncached input, cache read, and output), caching parsed steps by `(lastModifiedTime, stepCount)` to avoid redundant RPC calls.
+  - Estimates API-equivalent USD cost using official per-1M token pricing (Gemini 4 / 3 / 2.5 and Claude Opus / Sonnet) as `相當於 $X.XX USD`.
+- **Synced Tracked Quota Selection (New in v0.3.0)**:
+  - Supports pinning a specific quota bucket in the side panel or switching via the Windows floating menu (with auto-lowest fallback when unset or missing), persisted in `sidecars/panel/settings.json`.
 
 ### 1.2 Three-Tier User Interface
 
 | UI Surface | File(s) | Description |
 | --- | --- | --- |
 | Floating Status Capsule (Red Box) | `sidecars/panel/overlay.ps1` | Native Windows WPF capsule anchored to the top-right of the Antigravity window (left of the Minimize button, right-click draggable, auto-hides when unfocused or minimized). Displays tightest quota % and window (`5h` / `7d`), context usage %, live `tok/s`, and total tokens. |
-| Compact Info Dropdown (Orange Box) | `sidecars/panel/overlay.ps1` | Left-click the capsule to open. Includes an auto-follow / manual conversation selector, 7 core metric rows, `Refresh (Conv + Quota)`, `Hide Floating Bar`, and `More Info (Open Context Meter)` powered by Windows UI Automation to surface the native side-panel view. |
-| Native Side Panel (`AUX_PANE`) | `sidecars/panel/index.html`, `app.js`, `styles.css` | Full dashboard inside Antigravity's right auxiliary pane with floating-bar toggle, conversation switcher, context progress & cache split bar, last 12 planner steps table, official `5h` / weekly quota pool countdowns, and a `5h` / `24h` / `7d` per-model usage distribution breakdown. |
+| Compact Info Dropdown (Orange Box) | `sidecars/panel/overlay.ps1` | Left-click the capsule to open. Includes auto-follow / manual conversation selector, tracked quota pool selector, 7 core metric rows, `Open Side Panel`, `Refresh (Conv + Quota)`, `Hide Floating Bar`, and `Open Plugin Page` (multi-stage UIA navigation through `Plugins` → `Installed` → `Context & Token Meter`). |
+| Native Side Panel (`AUX_PANE`) | `sidecars/panel/index.html`, `app.js`, `styles.css` | Full dashboard inside Antigravity's right auxiliary pane with floating-bar toggle, conversation switcher, context progress & cache split bar, last 12 planner steps table, official `5h` / weekly quota pool countdowns with pin toggles, and a `5h` / `24h` / `7d` / `30d` per-model usage distribution breakdown with USD cost estimates. |
 
 ### 1.3 Repository Structure
 
@@ -58,7 +61,7 @@ Antigravity-Context-Meter/
         ├── sidecar.json        # Sidecar AUX_PANE configuration
         ├── main.mjs            # Local Node.js HTTP server & Windows overlay launcher
         ├── metrics.mjs         # 127.0.0.1 RPC client & telemetry analyzer
-        ├── metrics.test.mjs    # 8 core unit tests
+        ├── metrics.test.mjs    # 10 core unit tests
         ├── index.html          # Side panel HTML
         ├── styles.css          # Side panel styles
         ├── app.js              # Frontend polling & rendering logic
@@ -91,7 +94,7 @@ Please install this repository (https://github.com/kermit548/Antigravity-Context
   node --test sidecars/panel/metrics.test.mjs
   powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File sidecars/panel/overlay.ps1 -DryRun
   ```
-  Expected result: all `8` unit tests pass, and `-DryRun` outputs `OVERLAY_DRYRUN_OK`.
+  Expected result: all `10` unit tests pass, and `-DryRun` outputs `OVERLAY_DRYRUN_OK`.
 - **Enable the Plugin**: Instruct the user to enable **Context & Token Meter** in Antigravity under **Customizations > Installed** (if already enabled, toggle it off and back on, or restart Antigravity, to reload the sidecar process).
 
 ---

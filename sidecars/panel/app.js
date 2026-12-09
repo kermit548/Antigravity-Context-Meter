@@ -32,6 +32,13 @@ function fmtCompactTokens(n) {
   return String(Math.round(num));
 }
 
+function fmtUsd(usd) {
+  const num = Number(usd);
+  if (!Number.isFinite(num)) return null;
+  if (num > 0 && num < 0.01) return `$${num.toFixed(4)}`;
+  return `$${num.toFixed(2)}`;
+}
+
 function fmtCountdown(resetIso) {
   if (!resetIso) return '無重置時間';
   const diffMs = Date.parse(resetIso) - Date.now();
@@ -114,11 +121,30 @@ function renderStepsTable(steps) {
   }
 }
 
+async function setTrackedQuota(bucketId) {
+  try {
+    const fetcher = window.sidecar?.fetch || fetch;
+    const res = await fetcher('/api/tracked-quota', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bucketId: bucketId || '' }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    await fetchSnapshot(false);
+  } catch (err) {
+    const banner = el('errorBanner');
+    banner.textContent = `切換追蹤配額失敗：${err?.message || err}`;
+    banner.classList.remove('hidden');
+  }
+}
+
 function renderQuota(quota, quotaAgeSec, quotaCached) {
   el('quotaPlanText').textContent = quota?.planName || '官方訂閱';
   const container = el('quotaGroups');
   container.textContent = '';
 
+  const trackedId = quota?.trackedBucketId || '';
+  const tracked = quota?.tracked || null;
   const groups = quota?.groups || [];
   if (!groups.length) {
     const empty = document.createElement('div');
@@ -145,12 +171,28 @@ function renderQuota(quota, quotaAgeSec, quotaCached) {
         const leftSpan = document.createElement('span');
         leftSpan.textContent = b.window === '5h' ? '5 小時額度' : b.window === 'weekly' ? '每週額度' : b.displayName;
 
+        const rightWrap = document.createElement('span');
+        rightWrap.className = 'quota-row-right';
+
         const rightSpan = document.createElement('span');
         const pctLabel = b.remainingPct !== null ? `${b.remainingPct}%` : '--';
         rightSpan.textContent = `${pctLabel} · ${fmtCountdown(b.resetTime)}`;
 
+        const isPinned = Boolean(trackedId && b.bucketId === trackedId);
+        const pinBtn = document.createElement('button');
+        pinBtn.type = 'button';
+        pinBtn.className = isPinned ? 'quota-pin-btn active' : 'quota-pin-btn';
+        pinBtn.textContent = isPinned ? '追蹤中' : '追蹤';
+        pinBtn.title = isPinned ? '點擊取消鎖定，恢復自動追蹤最低配額' : '點擊鎖定懸浮列與頂部膠囊追蹤此配額';
+        pinBtn.addEventListener('click', () => {
+          void setTrackedQuota(isPinned ? '' : b.bucketId);
+        });
+
+        rightWrap.appendChild(rightSpan);
+        if (b.bucketId) rightWrap.appendChild(pinBtn);
+
         rowDiv.appendChild(leftSpan);
-        rowDiv.appendChild(rightSpan);
+        rowDiv.appendChild(rightWrap);
 
         const trackDiv = document.createElement('div');
         trackDiv.className = 'quota-track';
@@ -169,7 +211,11 @@ function renderQuota(quota, quotaAgeSec, quotaCached) {
   }
 
   const cacheNote = quotaCached ? `快取 ${quotaAgeSec} 秒前` : '剛剛更新';
-  el('quotaMetaFoot').textContent = `${cacheNote}・快取 60 秒・僅走 127.0.0.1 本機 RPC`;
+  const trackNote =
+    tracked && !tracked.isAuto
+      ? `追蹤：${tracked.groupName ? `${tracked.groupName} · ` : ''}${tracked.window === '5h' ? '5 小時' : tracked.window === 'weekly' ? '每週' : tracked.displayName}`
+      : '自動追蹤最低';
+  el('quotaMetaFoot').textContent = `${trackNote}・${cacheNote}・快取 60 秒・僅走 127.0.0.1 本機 RPC`;
 }
 
 function renderSnapshot(snap) {
@@ -188,9 +234,10 @@ function renderSnapshot(snap) {
   el('capsuleModel').textContent = latest.modelLabel || '尚無模型回應';
   el('capsuleTps').textContent = latest.tps !== null ? `${latest.tps} tok/s` : '-- tok/s';
   el('capsuleTtft').textContent = latest.ttftSec !== null ? `TTFT ${latest.ttftSec}s` : 'TTFT --';
+  const trackedQuotaPct = quota.tracked?.remainingPct ?? quota.tightestRemainingPct;
   el('capsuleQuota').textContent =
-    quota.tightestRemainingPct !== null && quota.tightestRemainingPct !== undefined
-      ? `額度 ${quota.tightestRemainingPct}%`
+    trackedQuotaPct !== null && trackedQuotaPct !== undefined
+      ? `額度 ${trackedQuotaPct}%`
       : '額度 --';
 
   renderConversations(snap.conversations || [], snap.activeConversation?.id || selectedConversationId);
@@ -336,6 +383,10 @@ function renderUsageDistribution(data) {
         `快取 ${fmtCompactTokens(m.cacheReadTokens)}`,
         `輸出 ${fmtCompactTokens(m.outputTokens)}`,
       ];
+      const usdStr = m.estimatedCostUsd !== null && m.estimatedCostUsd !== undefined ? fmtUsd(m.estimatedCostUsd) : null;
+      if (usdStr) {
+        parts.push(`相當於 ${usdStr} USD`);
+      }
       for (const text of parts) {
         const span = document.createElement('span');
         span.textContent = text;

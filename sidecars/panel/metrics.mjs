@@ -21,6 +21,7 @@ export const USAGE_WINDOWS_MS = Object.freeze({
   '5h': 5 * 3_600_000,
   '24h': 24 * 3_600_000,
   '7d': 7 * 24 * 3_600_000,
+  '30d': 30 * 24 * 3_600_000,
 });
 export const CONTEXT_WARN_TOKENS = 80_000;
 export const CONTEXT_DANGER_TOKENS = 140_000;
@@ -169,6 +170,7 @@ export function parseQuotaSummary(quotaRes, userStatusRes = null) {
   const rawGroups = quotaRes?.response?.groups || quotaRes?.groups || [];
   let tightestRemainingPct = null;
   let tightestWindow = '';
+  let tightestBucketId = '';
 
   const groups = rawGroups.map((group) => {
     const buckets = (Array.isArray(group?.buckets) ? group.buckets : []).map((b) => {
@@ -179,12 +181,14 @@ export function parseQuotaSummary(quotaRes, userStatusRes = null) {
           ? 0
           : null;
       const win = String(b?.window || '');
+      const bucketId = String(b?.bucketId || '');
       if (remainingPct !== null && (tightestRemainingPct === null || remainingPct < tightestRemainingPct)) {
         tightestRemainingPct = remainingPct;
         tightestWindow = win;
+        tightestBucketId = bucketId;
       }
       return {
-        bucketId: String(b?.bucketId || ''),
+        bucketId,
         displayName: String(b?.displayName || win),
         window: win,
         remainingPct,
@@ -213,8 +217,53 @@ export function parseQuotaSummary(quotaRes, userStatusRes = null) {
     accountName: String(userStatus?.name || ''),
     tightestRemainingPct,
     tightestWindow,
+    tightestBucketId,
     groups,
     note: String(quotaRes?.response?.description || quotaRes?.description || ''),
+  };
+}
+
+/**
+ * Resolves the quota bucket to display based on user preference, falling back to tightest quota.
+ */
+export function resolveTrackedQuota(quota, trackedBucketId = '') {
+  const targetId = String(trackedBucketId || '').trim();
+  const groups = Array.isArray(quota?.groups) ? quota.groups : [];
+  let tightestMatch = null;
+
+  for (const g of groups) {
+    for (const b of Array.isArray(g?.buckets) ? g.buckets : []) {
+      if (targetId && b.bucketId === targetId) {
+        return {
+          bucketId: b.bucketId,
+          groupName: String(g?.displayName || ''),
+          displayName: String(b.displayName || b.window || ''),
+          window: String(b.window || ''),
+          remainingPct: b.remainingPct ?? null,
+          isAuto: false,
+          fallbackUsed: false,
+        };
+      }
+      if (!tightestMatch && quota?.tightestBucketId && b.bucketId === quota.tightestBucketId) {
+        tightestMatch = {
+          bucketId: b.bucketId,
+          groupName: String(g?.displayName || ''),
+          displayName: String(b.displayName || b.window || ''),
+          window: String(b.window || ''),
+          remainingPct: b.remainingPct ?? null,
+        };
+      }
+    }
+  }
+
+  return {
+    bucketId: tightestMatch?.bucketId || String(quota?.tightestBucketId || ''),
+    groupName: tightestMatch?.groupName || '',
+    displayName: tightestMatch?.displayName || '',
+    window: tightestMatch?.window || String(quota?.tightestWindow || ''),
+    remainingPct: tightestMatch?.remainingPct ?? quota?.tightestRemainingPct ?? null,
+    isAuto: true,
+    fallbackUsed: Boolean(targetId),
   };
 }
 
@@ -379,6 +428,32 @@ export function extractUsageSteps(trajectoryRes) {
   return out;
 }
 
+const MODEL_PRICING_RULES = [
+  { match: (s) => s.includes('gemini') && (s.includes('carbon') || s.includes('argon')), input: 4.0, cache: 0.4, output: 20.0 },
+  { match: (s) => s.includes('gemini') && s.includes('neon'), input: 3.0, cache: 0.15, output: 15.0 },
+  { match: (s) => s.includes('gemini') && s.includes('hydrogen'), input: 1.5, cache: 0.075, output: 7.5 },
+  { match: (s) => s.includes('gemini') && s.includes('3') && s.includes('pro'), input: 2.0, cache: 0.2, output: 12.0 },
+  { match: (s) => s.includes('gemini') && s.includes('2.5') && s.includes('pro'), input: 1.25, cache: 0.3125, output: 5.0 },
+  { match: (s) => s.includes('gemini') && s.includes('2.5') && s.includes('flash'), input: 0.3, cache: 0.03, output: 2.5 },
+  { match: (s) => s.includes('claude') && s.includes('opus'), input: 4.0, cache: 0.2, output: 20.0 },
+  { match: (s) => s.includes('claude') && s.includes('sonnet'), input: 2.0, cache: 0.1, output: 10.0 },
+];
+
+/**
+ * Estimates API-equivalent USD cost from token counts using official per-1M token pricing.
+ */
+export function estimateModelCostUsd({ modelId = '', modelLabel = '', inputTokens = 0, cacheReadTokens = 0, outputTokens = 0 }) {
+  const key = `${modelLabel} ${modelId}`.toLowerCase();
+  const rule = MODEL_PRICING_RULES.find((r) => r.match(key));
+  if (!rule) return null;
+  const usd =
+    (toFiniteNumber(inputTokens) * rule.input +
+      toFiniteNumber(cacheReadTokens) * rule.cache +
+      toFiniteNumber(outputTokens) * rule.output) /
+    1_000_000;
+  return Math.round(usd * 10000) / 10000;
+}
+
 /**
  * Aggregates cross-conversation token usage by model within [cutoffMs, nowMs], sorted descending.
  */
@@ -424,17 +499,28 @@ export function aggregateModelUsage(conversationStepsList, { cutoffMs, nowMs, mo
     if (matchedConv) conversationCount += 1;
   }
 
+  let estimatedCostSum = 0;
+  let hasEstimatedCost = false;
   const models = Array.from(byModel.values())
     .sort((a, b) => b.totalTokens - a.totalTokens || b.calls - a.calls || a.modelLabel.localeCompare(b.modelLabel))
-    .map((m) => ({
-      ...m,
-      sharePct: totalTokens > 0 ? Math.round((m.totalTokens / totalTokens) * 1000) / 10 : 0,
-    }));
+    .map((m) => {
+      const estimatedCostUsd = estimateModelCostUsd(m);
+      if (estimatedCostUsd !== null) {
+        estimatedCostSum += estimatedCostUsd;
+        hasEstimatedCost = true;
+      }
+      return {
+        ...m,
+        sharePct: totalTokens > 0 ? Math.round((m.totalTokens / totalTokens) * 1000) / 10 : 0,
+        estimatedCostUsd,
+      };
+    });
 
   return {
     totalTokens,
     totalCalls,
     conversationCount,
+    estimatedCostUsd: hasEstimatedCost ? Math.round(estimatedCostSum * 10000) / 10000 : null,
     models,
   };
 }
@@ -518,6 +604,7 @@ export function createTelemetryService({
   manualCooldownMs = MANUAL_COOLDOWN_MS,
   trajTtlMs = TRAJ_TTL_MS,
   usageTtlMs = USAGE_TTL_MS,
+  initialTrackedBucketId = '',
 } = {}) {
   let quotaCache = null; // { fetchedAtMs, catalog, quota }
   const trajCache = new Map(); // cascadeId -> { fetchedAtMs, raw }
@@ -526,6 +613,16 @@ export function createTelemetryService({
   let allTrajCache = null; // { fetchedAtMs, list }
   let lastPanelCascadeId = '';
   let lastPanelSeenAt = 0;
+  let trackedBucketId = String(initialTrackedBucketId || '').trim();
+
+  function setTrackedBucketId(bucketId = '') {
+    trackedBucketId = String(bucketId || '').trim();
+    return trackedBucketId;
+  }
+
+  function getTrackedBucketId() {
+    return trackedBucketId;
+  }
 
   async function invoke(method, body = {}) {
     return rpcFn(method, body, { lsAddr, csrfToken });
@@ -613,7 +710,11 @@ export function createTelemetryService({
       conversations,
       activeConversation: activeConv,
       telemetry,
-      quota: quotaState.quota,
+      quota: {
+        ...quotaState.quota,
+        trackedBucketId,
+        tracked: resolveTrackedQuota(quotaState.quota, trackedBucketId),
+      },
     };
   }
 
@@ -704,5 +805,5 @@ export function createTelemetryService({
     return data;
   }
 
-  return { getSnapshot, getUsageDistribution };
+  return { getSnapshot, getUsageDistribution, setTrackedBucketId, getTrackedBucketId };
 }

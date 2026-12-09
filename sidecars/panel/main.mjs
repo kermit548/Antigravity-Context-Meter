@@ -1,19 +1,41 @@
 import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Response, SidecarApp } from 'sidecar_sdk';
 import { createTelemetryService } from './metrics.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+const SETTINGS_PATH = join(__dirname, 'settings.json');
 const NO_STORE = { 'Cache-Control': 'no-store, no-cache, must-revalidate' };
 
 function readAsset(filename) {
   return readFileSync(join(__dirname, filename), 'utf-8');
 }
 
+function loadSettings() {
+  try {
+    const raw = readFileSync(SETTINGS_PATH, 'utf-8');
+    const parsed = JSON.parse(raw);
+    return { trackedBucketId: String(parsed?.trackedBucketId || '').trim() };
+  } catch {
+    return { trackedBucketId: '' };
+  }
+}
+
+function saveSettings(settings) {
+  try {
+    writeFileSync(SETTINGS_PATH, JSON.stringify({ trackedBucketId: String(settings?.trackedBucketId || '').trim() }, null, 2), 'utf-8');
+  } catch {
+    // Ignore write failures in read-only environments; in-memory state still works
+  }
+}
+
 const app = new SidecarApp();
-const telemetryService = createTelemetryService();
+const initialSettings = loadSettings();
+const telemetryService = createTelemetryService({
+  initialTrackedBucketId: initialSettings.trackedBucketId,
+});
 let listenPort = Number(process.env.ANTIGRAVITY_SIDECAR_WEB_PORT || 0);
 
 function createOverlayManager() {
@@ -108,6 +130,12 @@ app.api('/api/usage-distribution', async (data) => {
     window: data?.window || '24h',
     force: Boolean(data?.force),
   });
+});
+
+app.api('/api/tracked-quota', async (data) => {
+  const trackedBucketId = telemetryService.setTrackedBucketId(data?.bucketId || '');
+  saveSettings({ trackedBucketId });
+  return { trackedBucketId };
 });
 
 app.api('/api/overlay', async (data) => {

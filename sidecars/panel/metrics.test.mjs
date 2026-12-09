@@ -5,11 +5,13 @@ import {
   analyzeTrajectory,
   callLsRpc,
   createTelemetryService,
+  estimateModelCostUsd,
   extractUsageSteps,
   isStrictLoopbackAddress,
   parseModelsCatalog,
   parseQuotaSummary,
   resolveActiveConversation,
+  resolveTrackedQuota,
 } from './metrics.mjs';
 
 test('isStrictLoopbackAddress accepts loopback host:port and rejects remote hosts', () => {
@@ -421,4 +423,111 @@ test('getUsageDistribution skips old conversations, reuses step cache, and toler
   assert.equal(callsBefore5h, 1);
   assert.equal(callsAfter5h, 1);
   assert.equal(d5.totalTokens, 2200);
+
+  const d30 = await svc.getUsageDistribution({ window: '30d' });
+  assert.equal(d30.window, '30d');
+  assert.equal(d30.totalTokens, 2200);
+});
+
+test('resolveTrackedQuota and setTrackedBucketId support auto, pinned bucket, and fallback', async () => {
+  const quota = {
+    tightestRemainingPct: 11.4,
+    tightestWindow: 'weekly',
+    tightestBucketId: 'claude-weekly',
+    groups: [
+      {
+        displayName: 'Gemini Models',
+        buckets: [
+          { bucketId: 'gemini-weekly', displayName: 'Weekly', window: 'weekly', remainingPct: 67.8 },
+          { bucketId: 'gemini-5h', displayName: '5h', window: '5h', remainingPct: 68.8 },
+        ],
+      },
+      {
+        displayName: 'Claude and GPT models',
+        buckets: [
+          { bucketId: 'claude-weekly', displayName: 'Weekly', window: 'weekly', remainingPct: 11.4 },
+        ],
+      },
+    ],
+  };
+
+  const auto = resolveTrackedQuota(quota, '');
+  assert.equal(auto.isAuto, true);
+  assert.equal(auto.fallbackUsed, false);
+  assert.equal(auto.bucketId, 'claude-weekly');
+  assert.equal(auto.remainingPct, 11.4);
+
+  const pinned = resolveTrackedQuota(quota, 'gemini-5h');
+  assert.equal(pinned.isAuto, false);
+  assert.equal(pinned.fallbackUsed, false);
+  assert.equal(pinned.groupName, 'Gemini Models');
+  assert.equal(pinned.remainingPct, 68.8);
+
+  const missing = resolveTrackedQuota(quota, 'nonexistent-bucket');
+  assert.equal(missing.isAuto, true);
+  assert.equal(missing.fallbackUsed, true);
+  assert.equal(missing.remainingPct, 11.4);
+
+  const svc = createTelemetryService({
+    lsAddr: '127.0.0.1:5387',
+    csrfToken: 'x',
+    initialTrackedBucketId: 'gemini-weekly',
+    rpcFn: async (method) => {
+      if (method === 'RetrieveUserQuotaSummary') {
+        return {
+          response: {
+            groups: [
+              {
+                displayName: 'Gemini Models',
+                buckets: [{ bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.678 }],
+              },
+              {
+                displayName: 'Claude and GPT models',
+                buckets: [{ bucketId: 'claude-weekly', window: 'weekly', remainingFraction: 0.114 }],
+              },
+            ],
+          },
+        };
+      }
+      if (method === 'GetAvailableModels') return { response: { models: {} } };
+      if (method === 'GetUserStatus') return { userStatus: {} };
+      if (method === 'GetAllCascadeTrajectories') return { trajectorySummaries: {} };
+      throw new Error(method);
+    },
+  });
+
+  const s1 = await svc.getSnapshot({});
+  assert.equal(s1.quota.trackedBucketId, 'gemini-weekly');
+  assert.equal(s1.quota.tracked.remainingPct, 67.8);
+
+  svc.setTrackedBucketId('');
+  const s2 = await svc.getSnapshot({});
+  assert.equal(s2.quota.trackedBucketId, '');
+  assert.equal(s2.quota.tracked.remainingPct, 11.4);
+});
+
+test('estimateModelCostUsd calculates official API USD cost and returns null for unknown models', () => {
+  // Gemini 4 Neon: input $3.00, cache $0.15, output $15.00 per 1M
+  const neonUsd = estimateModelCostUsd({
+    modelLabel: 'Gemini 4 Neon (High)',
+    inputTokens: 1_000_000,
+    cacheReadTokens: 2_000_000,
+    outputTokens: 100_000,
+  });
+  assert.equal(neonUsd, 4.8); // 3.00 + 0.30 + 1.50
+
+  // Gemini 4 Hydrogen: input $1.50, cache $0.075, output $7.50 per 1M
+  const hydrogenUsd = estimateModelCostUsd({
+    modelLabel: 'Gemini 4 Hydrogen (Medium)',
+    inputTokens: 500_000,
+    cacheReadTokens: 1_000_000,
+    outputTokens: 100_000,
+  });
+  assert.equal(hydrogenUsd, 1.575); // 0.75 + 0.075 + 0.75
+
+  // Unknown model returns null
+  assert.equal(
+    estimateModelCostUsd({ modelLabel: 'Custom Local Model', inputTokens: 1000, cacheReadTokens: 0, outputTokens: 500 }),
+    null
+  );
 });

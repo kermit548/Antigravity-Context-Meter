@@ -175,10 +175,12 @@ $labels = ConvertFrom-Json @'
   "tokens": "Token \u7d2f\u8a08\u7528\u91cf",
   "cache": "\u5feb\u53d6\u547d\u4e2d\u7387",
   "steps": "\u5373\u6642\u8acb\u6c42\u660e\u7d30",
-  "moreInfo": "\u66f4\u591a\u8cc7\u8a0a\uff08\u958b\u555f Context Meter\uff09",
+  "moreInfo": "\u5728\u5074\u908a\u6b04\u958b\u555f\u8cc7\u8a0a\u9762\u677f",
   "refresh": "\u91cd\u65b0\u6574\u7406\uff08\u5c0d\u8a71\uff0b\u984d\u5ea6\uff09",
   "hideBar": "\u96b1\u85cf\u61f8\u6d6e\u5217",
+  "openPluginPage": "\u958b\u555f\u8a72\u5916\u639b\u9801\u9762",
   "autoFollow": "\u81ea\u52d5\u8ddf\u96a8\u76ee\u524d\u5c0d\u8a71",
+  "autoQuota": "\u81ea\u52d5\u8ffd\u8e64\u6700\u4f4e",
   "rounds": "\u8f2a",
   "stepsUnit": "\u6b65",
   "loading": "\u8f09\u5165\u4e2d..."
@@ -268,6 +270,8 @@ $menuXaml = @'
             <TextBlock x:Name="LblQuota" FontSize="11.5" Foreground="#334155"/>
             <TextBlock x:Name="ValQuota" Grid.Column="1" Text="--" FontSize="11.5" FontWeight="SemiBold" Foreground="#0F172A"/>
           </Grid>
+          <ComboBox x:Name="MenuQuotaCombo" DisplayMemberPath="Label" SelectedValuePath="Id"
+                    FontSize="10.5" Margin="4,0,4,4" Padding="6,2"/>
           <Border Background="#E2E8F0" CornerRadius="6" Padding="4,3" Margin="0,1">
             <Grid>
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -309,6 +313,8 @@ $menuXaml = @'
               Background="Transparent" Foreground="#334155" BorderThickness="0" FontSize="11.5" Cursor="Hand"/>
       <Button x:Name="BtnHide" Content="Hide" HorizontalContentAlignment="Left" Padding="8,5" Margin="0,1"
               Background="Transparent" Foreground="#64748B" BorderThickness="0" FontSize="11.5" Cursor="Hand"/>
+      <Button x:Name="BtnPluginPage" Content="Plugin" HorizontalContentAlignment="Left" Padding="8,5" Margin="0,1"
+              Background="Transparent" Foreground="#64748B" BorderThickness="0" FontSize="11.5" Cursor="Hand"/>
     </StackPanel>
   </Border>
 </Window>
@@ -327,6 +333,7 @@ $menuWin.FindName('LblSteps').Text = $labels.steps
 $menuWin.FindName('BtnMoreInfo').Content = $labels.moreInfo
 $menuWin.FindName('BtnRefresh').Content = $labels.refresh
 $menuWin.FindName('BtnHide').Content = $labels.hideBar
+$menuWin.FindName('BtnPluginPage').Content = $labels.openPluginPage
 $menuWin.FindName('MenuModelHeader').Text = $labels.loading
 
 $UiaInteractiveCondition = [System.Windows.Automation.OrCondition]::new([System.Windows.Automation.Condition[]]@(
@@ -385,6 +392,7 @@ $state = @{
     lastAgTitle = ""
     manualCascadeId = ""
     updatingCombo = $false
+    updatingQuotaCombo = $false
     pendingTask = $null
     lastPollAt = [DateTime]::MinValue
     lastHoverClick = [DateTime]::MinValue
@@ -427,8 +435,10 @@ function Update-UiFromSnapshot {
     $totals = $snap.telemetry.sessionTotals
     $quota = $snap.quota
 
-    $qPct = $quota.tightestRemainingPct
-    $qWin = if ($quota.tightestWindow -eq 'weekly') { '7d' } elseif ($quota.tightestWindow -eq '5h') { '5h' } else { '' }
+    $tracked = $quota.tracked
+    $qPct = if ($tracked -and $null -ne $tracked.remainingPct) { $tracked.remainingPct } else { $quota.tightestRemainingPct }
+    $rawWin = if ($tracked -and $tracked.window) { [string]$tracked.window } else { [string]$quota.tightestWindow }
+    $qWin = if ($rawWin -eq 'weekly') { '7d' } elseif ($rawWin -eq '5h') { '5h' } else { '' }
     if ($null -ne $qPct) {
         $qRound = [Math]::Round([double]$qPct)
         $capsuleWin.FindName('QuotaPctText').Text = "$qRound%"
@@ -461,6 +471,29 @@ function Update-UiFromSnapshot {
     $menuWin.FindName('ValTokens').Text = $totCompact
     $menuWin.FindName('ValCache').Text = "$($latest.cacheHitPct)%"
     $menuWin.FindName('ValSteps').Text = "$($totals.stepCount)"
+
+    $quotaCombo = $menuWin.FindName('MenuQuotaCombo')
+    if (-not $quotaCombo.IsDropDownOpen) {
+        $state.updatingQuotaCombo = $true
+        try {
+            $autoPctText = if ($null -ne $quota.tightestRemainingPct) { " ($($quota.tightestRemainingPct)%)" } else { '' }
+            $qItems = @([PSCustomObject]@{ Id = ''; Label = "$($labels.autoQuota)$autoPctText" })
+            foreach ($g in @($quota.groups)) {
+                $gName = [string]$g.displayName
+                foreach ($b in @($g.buckets)) {
+                    $bId = [string]$b.bucketId
+                    if (-not $bId) { continue }
+                    $bWin = if ($b.window -eq 'weekly') { '7d' } elseif ($b.window -eq '5h') { '5h' } else { [string]$b.displayName }
+                    $bPct = if ($null -ne $b.remainingPct) { " ($($b.remainingPct)%)" } else { '' }
+                    $qItems += [PSCustomObject]@{ Id = $bId; Label = "$gName · $bWin$bPct" }
+                }
+            }
+            $quotaCombo.ItemsSource = $qItems
+            $quotaCombo.SelectedValue = if ($quota.trackedBucketId) { [string]$quota.trackedBucketId } else { '' }
+        } finally {
+            $state.updatingQuotaCombo = $false
+        }
+    }
 
     $combo = $menuWin.FindName('MenuConvCombo')
     if (-not $combo.IsDropDownOpen) {
@@ -530,10 +563,26 @@ $capsuleWin.Add_MouseRightButtonUp({
 })
 
 $menuWin.Add_Deactivated({
-    if ($menuWin.FindName('MenuConvCombo').IsDropDownOpen) { return }
+    if ($menuWin.FindName('MenuConvCombo').IsDropDownOpen -or $menuWin.FindName('MenuQuotaCombo').IsDropDownOpen) { return }
     if (([DateTime]::UtcNow - $state.lastHoverClick).TotalMilliseconds -gt 250) {
         $menuWin.Hide()
     }
+})
+
+$menuWin.FindName('MenuQuotaCombo').Add_SelectionChanged({
+    if ($state.updatingQuotaCombo) { return }
+    $sel = $menuWin.FindName('MenuQuotaCombo').SelectedValue
+    $bucketId = if ($null -eq $sel) { '' } else { [string]$sel }
+    try {
+        $req = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Post, "$sidecarUrl/api/tracked-quota")
+        if ($sidecarToken) {
+            [void]$req.Headers.TryAddWithoutValidation('x-sidecar-token', $sidecarToken)
+        }
+        $payload = @{ bucketId = $bucketId } | ConvertTo-Json -Compress
+        $req.Content = New-Object System.Net.Http.StringContent($payload, [System.Text.Encoding]::UTF8, 'application/json')
+        [void]$httpClient.SendAsync($req).GetAwaiter().GetResult()
+    } catch { }
+    Request-Snapshot -ForceQuota $false
 })
 
 $menuWin.FindName('MenuConvCombo').Add_SelectionChanged({
@@ -942,6 +991,129 @@ $menuWin.FindName('BtnHide').Add_Click({
     $state.shuttingDown = $true
     $menuWin.Close()
     $capsuleWin.Close()
+})
+
+function Find-AnyUiaByNames {
+    param(
+        [IntPtr]$Hwnd,
+        [string[]]$Names,
+        [switch]$PartialMatch
+    )
+    if ($Hwnd -eq [IntPtr]::Zero) { return $null }
+    try {
+        $rootEl = [System.Windows.Automation.AutomationElement]::FromHandle($Hwnd)
+        if (-not $rootEl) { return $null }
+        if (-not $PartialMatch) {
+            $conds = @($Names | ForEach-Object {
+                [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $_)
+            })
+            $cond = if ($conds.Count -eq 1) { $conds[0] } else { [System.Windows.Automation.OrCondition]::new([System.Windows.Automation.Condition[]]$conds) }
+            $found = $rootEl.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
+            foreach ($el in $found) {
+                if ($null -ne (Get-ValidElementRect -El $el)) { return $el }
+            }
+        } else {
+            $all = $rootEl.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+            foreach ($el in $all) {
+                try {
+                    $n = [string]$el.Current.Name
+                    if (-not $n -or $n.Length -gt 64) { continue }
+                    foreach ($pat in $Names) {
+                        if ($n -imatch $pat -and $null -ne (Get-ValidElementRect -El $el)) { return $el }
+                    }
+                } catch { }
+            }
+        }
+    } catch { }
+    return $null
+}
+
+function Click-UiaCenter {
+    param($El)
+    if (-not $El) { return $false }
+    $rect = Get-ValidElementRect -El $El
+    if ($null -eq $rect) { return $false }
+    $x = [int][Math]::Round($rect.Left + $rect.Width / 2.0)
+    $y = [int][Math]::Round($rect.Top + $rect.Height / 2.0)
+    [CmWin32]::MoveAndClick($x, $y, $true)
+    return $true
+}
+
+function Open-PluginSettingsPage {
+    param([IntPtr]$TargetHwnd)
+    if ($TargetHwnd -eq [IntPtr]::Zero -or -not [CmWin32]::IsWindow($TargetHwnd)) { return }
+    [void][CmWin32]::SetForegroundWindow($TargetHwnd)
+    if ($state.openTimer -ne $null) {
+        $state.openTimer.Stop()
+        $state.openTimer = $null
+    }
+    $state.openSeq = @{ step = 'findPlugins'; hwnd = $TargetHwnd; retries = 0 }
+    $seqTimer = New-Object System.Windows.Threading.DispatcherTimer
+    $seqTimer.Interval = [TimeSpan]::FromMilliseconds(120)
+    $seqTimer.Add_Tick({
+        param($s, $e)
+        $s.Stop()
+        $seq = $state.openSeq
+        if ($state.shuttingDown -or -not $seq -or -not [CmWin32]::IsWindow($seq.hwnd)) {
+            $state.openTimer = $null
+            return
+        }
+        if ($seq.step -eq 'findPlugins') {
+            $el = Find-AnyUiaByNames -Hwnd $seq.hwnd -Names @('Plugins', 'Customizations', 'Extensions')
+            if (-not $el) {
+                $el = Find-AnyUiaByNames -Hwnd $seq.hwnd -Names @('^(Plugins|Customizations|Extensions)(\b|\s|$)') -PartialMatch
+            }
+            if (Click-UiaCenter -El $el) {
+                $seq.step = 'clickInstalled'
+                $seq.retries = 0
+                $s.Interval = [TimeSpan]::FromMilliseconds(260)
+                $s.Start()
+                return
+            }
+            Write-UiaDiag -Hwnd $seq.hwnd
+            $state.openTimer = $null
+            return
+        }
+        if ($seq.step -eq 'clickInstalled') {
+            $inst = Find-AnyUiaByNames -Hwnd $seq.hwnd -Names @('Installed')
+            if (Click-UiaCenter -El $inst) {
+                $seq.step = 'findPluginCard'
+                $seq.retries = 0
+                $s.Interval = [TimeSpan]::FromMilliseconds(300)
+                $s.Start()
+                return
+            }
+            if ($seq.retries -lt 3) {
+                $seq.retries += 1
+                $s.Interval = [TimeSpan]::FromMilliseconds(220)
+                $s.Start()
+                return
+            }
+            $seq.step = 'findPluginCard'
+            $seq.retries = 0
+        }
+        if ($seq.step -eq 'findPluginCard') {
+            $card = Find-AnyUiaByNames -Hwnd $seq.hwnd -Names @('Context & Token Meter', 'context-meter') -PartialMatch
+            if (Click-UiaCenter -El $card) {
+                $state.openTimer = $null
+                return
+            }
+            if ($seq.retries -lt 3) {
+                $seq.retries += 1
+                $s.Interval = [TimeSpan]::FromMilliseconds(250)
+                $s.Start()
+                return
+            }
+            $state.openTimer = $null
+        }
+    })
+    $state.openTimer = $seqTimer
+    $seqTimer.Start()
+}
+
+$menuWin.FindName('BtnPluginPage').Add_Click({
+    $menuWin.Hide()
+    Open-PluginSettingsPage -TargetHwnd $state.lastAgHwnd
 })
 
 $timer = New-Object System.Windows.Threading.DispatcherTimer

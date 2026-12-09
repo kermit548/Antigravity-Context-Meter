@@ -393,7 +393,39 @@ body {
 .quota-row {
   display: flex;
   justify-content: space-between;
+  align-items: center;
+  gap: 6px;
   font-size: 11px;
+}
+
+.quota-row-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.quota-pin-btn {
+  border: 1px solid var(--cm-border);
+  background: transparent;
+  color: var(--cm-muted);
+  border-radius: 999px;
+  padding: 0 7px;
+  height: 18px;
+  line-height: 16px;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.quota-pin-btn:hover {
+  background: var(--cm-track);
+  color: var(--cm-fg);
+}
+
+.quota-pin-btn.active {
+  border-color: rgba(59, 130, 246, 0.7);
+  background: rgba(59, 130, 246, 0.18);
+  color: #93c5fd;
+  font-weight: 600;
 }
 
 .quota-fill {
