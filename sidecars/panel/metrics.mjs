@@ -3,6 +3,8 @@
  * Zero external dependencies, zero OAuth extraction, zero cloudcode-pa calls.
  */
 
+import { MODEL_DISPLAY_OVERRIDES, MODEL_FALLBACK_NAMES, MODEL_PRICING_RULES } from '../raw.js';
+
 export const ALLOWED_LS_METHODS = Object.freeze(
   new Set([
     'GetUserStatus',
@@ -101,6 +103,16 @@ function parsePositiveInt(val) {
   return Number.isInteger(num) && num > 0 ? num : null;
 }
 
+function resolveModelDisplayName(modelId, modelCatalog = {}) {
+  return (
+    MODEL_DISPLAY_OVERRIDES[modelId] ||
+    modelCatalog[modelId]?.displayName ||
+    MODEL_FALLBACK_NAMES[modelId] ||
+    modelId ||
+    'Unknown'
+  );
+}
+
 /**
  * Builds a model catalog keyed by model enum ID from GetAvailableModels and optional GetUserStatus.
  */
@@ -127,7 +139,7 @@ export function parseModelsCatalog(availableModelsRes, userStatusRes = null) {
 
     const entry = {
       modelId,
-      displayName: String(item.displayName || key || modelId),
+      displayName: MODEL_DISPLAY_OVERRIDES[modelId] || String(item.displayName || key || modelId),
       maxTokens: parsePositiveInt(item.maxTokens),
       compactLimit,
       remainingFraction: Number.isFinite(item?.quotaInfo?.remainingFraction)
@@ -150,13 +162,26 @@ export function parseModelsCatalog(availableModelsRes, userStatusRes = null) {
     if (!modelId || catalog[modelId]) continue;
     catalog[modelId] = {
       modelId,
-      displayName: String(cfg.label || modelId),
+      displayName: MODEL_DISPLAY_OVERRIDES[modelId] || String(cfg.label || modelId),
       maxTokens: null,
       compactLimit: null,
       remainingFraction: Number.isFinite(cfg?.quotaInfo?.remainingFraction)
         ? cfg.quotaInfo.remainingFraction
         : null,
       resetTime: cfg?.quotaInfo?.resetTime || null,
+    };
+  }
+
+  // Fallback for removed/retired models no longer returned by live RPCs
+  for (const [modelId, displayName] of Object.entries(MODEL_FALLBACK_NAMES)) {
+    if (catalog[modelId]) continue;
+    catalog[modelId] = {
+      modelId,
+      displayName,
+      maxTokens: null,
+      compactLimit: null,
+      remainingFraction: null,
+      resetTime: null,
     };
   }
 
@@ -324,8 +349,7 @@ export function analyzeTrajectory(trajectoryRes, modelCatalog = {}) {
         : null;
 
     const modelId = String(usage.model || meta.generatorModel || '').trim();
-    const modelMeta = modelCatalog[modelId] || null;
-    const modelLabel = modelMeta?.displayName || modelId || 'Unknown';
+    const modelLabel = resolveModelDisplayName(modelId, modelCatalog);
 
     totalUncachedInput += inputTokens;
     totalCacheRead += cacheReadTokens;
@@ -428,17 +452,6 @@ export function extractUsageSteps(trajectoryRes) {
   return out;
 }
 
-const MODEL_PRICING_RULES = [
-  { match: (s) => s.includes('gemini') && (s.includes('carbon') || s.includes('argon')), input: 4.0, cache: 0.4, output: 20.0 },
-  { match: (s) => s.includes('gemini') && s.includes('neon'), input: 3.0, cache: 0.15, output: 15.0 },
-  { match: (s) => s.includes('gemini') && s.includes('hydrogen'), input: 1.5, cache: 0.075, output: 7.5 },
-  { match: (s) => s.includes('gemini') && s.includes('3') && s.includes('pro'), input: 2.0, cache: 0.2, output: 12.0 },
-  { match: (s) => s.includes('gemini') && s.includes('2.5') && s.includes('pro'), input: 1.25, cache: 0.3125, output: 5.0 },
-  { match: (s) => s.includes('gemini') && s.includes('2.5') && s.includes('flash'), input: 0.3, cache: 0.03, output: 2.5 },
-  { match: (s) => s.includes('claude') && s.includes('opus'), input: 4.0, cache: 0.2, output: 20.0 },
-  { match: (s) => s.includes('claude') && s.includes('sonnet'), input: 2.0, cache: 0.1, output: 10.0 },
-];
-
 /**
  * Estimates API-equivalent USD cost from token counts using official per-1M token pricing.
  */
@@ -478,7 +491,7 @@ export function aggregateModelUsage(conversationStepsList, { cutoffMs, nowMs, mo
       if (!bucket) {
         bucket = {
           modelId,
-          modelLabel: modelCatalog[modelId]?.displayName || modelId,
+          modelLabel: resolveModelDisplayName(modelId, modelCatalog),
           calls: 0,
           inputTokens: 0,
           cacheReadTokens: 0,

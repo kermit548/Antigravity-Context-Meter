@@ -401,10 +401,15 @@ function renderUsageDistribution(data) {
   }
 
   const totalText = fmtCompactTokens(data?.totalTokens || 0);
+  const totalUsdStr =
+    data?.estimatedCostUsd !== null && data?.estimatedCostUsd !== undefined
+      ? fmtUsd(data.estimatedCostUsd)
+      : null;
+  const usdNote = totalUsdStr ? `・相當於 ${totalUsdStr} USD` : '';
   const callsText = fmtInt(data?.totalCalls || 0);
   const convsText = fmtInt(data?.conversationCount || 0);
   const skipNote = data?.skippedConversations > 0 ? `・略過 ${data.skippedConversations} 筆異常對話` : '';
-  footEl.textContent = `合計 ${totalText}・${callsText} 次呼叫・${convsText} 個對話${skipNote}・本機留存統計`;
+  footEl.textContent = `合計 ${totalText}${usdNote}・${callsText} 次呼叫・${convsText} 個對話${skipNote}・本機留存統計`;
 }
 
 async function fetchUsageDistribution(force = false) {

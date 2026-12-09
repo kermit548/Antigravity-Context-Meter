@@ -531,3 +531,73 @@ test('estimateModelCostUsd calculates official API USD cost and returns null for
     null
   );
 });
+
+test('parseModelsCatalog and aggregateModelUsage fall back to raw.js for removed models while live catalog wins', () => {
+  const catalog = parseModelsCatalog({
+    response: {
+      models: {
+        custom: { model: 'MODEL_PLACEHOLDER_M319', displayName: 'Live Override 3.8' },
+      },
+    },
+  });
+  assert.equal(catalog.MODEL_PLACEHOLDER_M319.displayName, 'Live Override 3.8');
+  assert.equal(catalog.MODEL_PLACEHOLDER_M417.displayName, 'Gemini 4 Argon (High)');
+
+  const nowMs = Date.parse('2026-12-09T10:00:00.000Z');
+  const agg = aggregateModelUsage(
+    [[
+      { ts: nowMs - 1000, modelId: 'MODEL_PLACEHOLDER_M320', inputTokens: 1000, cacheReadTokens: 0, outputTokens: 200 },
+      { ts: nowMs - 500, modelId: 'MODEL_PLACEHOLDER_M417', inputTokens: 2000, cacheReadTokens: 0, outputTokens: 500 },
+    ]],
+    { cutoffMs: nowMs - 60_000, nowMs, modelCatalog: {} }
+  );
+  assert.equal(agg.models[0].modelLabel, 'Gemini 4 Argon (High)');
+  assert.equal(agg.models[1].modelLabel, 'Gemini 3.8 Flash (Low)');
+  assert.ok(agg.models[0].estimatedCostUsd > 0);
+  assert.ok(agg.models[1].estimatedCostUsd > 0);
+
+  // Verify newly added Gemini 3.x / 2.5 Flash-Lite rules and image exclusion
+  assert.equal(
+    estimateModelCostUsd({ modelLabel: 'Gemini 3.8 Flash (Medium)', inputTokens: 1_000_000, cacheReadTokens: 1_000_000, outputTokens: 1_000_000 }),
+    4.575 // 0.75 + 0.075 + 3.75
+  );
+  assert.equal(
+    estimateModelCostUsd({ modelLabel: 'Gemini 3.1 Flash Lite', inputTokens: 1_000_000, cacheReadTokens: 1_000_000, outputTokens: 1_000_000 }),
+    1.775 // 0.25 + 0.025 + 1.50
+  );
+  assert.equal(
+    estimateModelCostUsd({ modelLabel: 'Gemini 3.1 Flash Image', inputTokens: 1_000_000, cacheReadTokens: 0, outputTokens: 100_000 }),
+    null
+  );
+
+  // Forced display overrides for tiered Hydrogen & aliased Flash Lite models beat live catalog labels
+  const tieredCatalog = parseModelsCatalog({
+    response: {
+      models: {
+        'gemini-4-hydrogen-high': { model: 'MODEL_PLACEHOLDER_M525', displayName: 'Gemini 4 Hydrogen (High)' },
+        'gemini-4-hydrogen-tiered-high': { model: 'MODEL_PLACEHOLDER_M530', displayName: 'Gemini 4 Hydrogen (High)' },
+        'gemini-4-hydrogen-tiered-xhigh': { model: 'MODEL_PLACEHOLDER_M531', displayName: 'Gemini 4 Hydrogen (XHigh)' },
+        'gemini-3.5-flash-lite': { model: 'MODEL_PLACEHOLDER_M198', displayName: 'Gemini 3.5 Flash Lite' },
+        'gemini-2.5-flash': { model: 'MODEL_GOOGLE_GEMINI_2_5_FLASH', displayName: 'Gemini 3.5 Flash Lite' },
+        'gemini-2.5-flash-lite': { model: 'MODEL_GOOGLE_GEMINI_2_5_FLASH_LITE', displayName: 'Gemini 3.5 Flash Lite' },
+        'gemini-2.5-flash-thinking': { model: 'MODEL_GOOGLE_GEMINI_2_5_FLASH_THINKING', displayName: 'Gemini 3.5 Flash Lite' },
+      },
+    },
+  });
+  assert.equal(tieredCatalog.MODEL_PLACEHOLDER_M525.displayName, 'Gemini 4 Hydrogen (High)');
+  assert.equal(tieredCatalog.MODEL_PLACEHOLDER_M530.displayName, 'Gemini 4 Hydrogen (High - Tiered)');
+  assert.equal(tieredCatalog.MODEL_PLACEHOLDER_M531.displayName, 'Gemini 4 Hydrogen (XHigh - Tiered)');
+  assert.equal(tieredCatalog.MODEL_PLACEHOLDER_M198.displayName, 'Gemini 3.5 Flash Lite');
+  assert.equal(tieredCatalog.MODEL_GOOGLE_GEMINI_2_5_FLASH.displayName, 'Gemini 3.5 Flash Lite (2.5 Flash)');
+  assert.equal(tieredCatalog.MODEL_GOOGLE_GEMINI_2_5_FLASH_LITE.displayName, 'Gemini 3.5 Flash Lite (2.5 Lite)');
+  assert.equal(tieredCatalog.MODEL_GOOGLE_GEMINI_2_5_FLASH_THINKING.displayName, 'Gemini 3.5 Flash Lite (2.5 Thinking)');
+
+  const tieredUsd = estimateModelCostUsd({
+    modelId: 'MODEL_PLACEHOLDER_M530',
+    modelLabel: 'Gemini 4 Hydrogen (High - Tiered)',
+    inputTokens: 500_000,
+    cacheReadTokens: 1_000_000,
+    outputTokens: 100_000,
+  });
+  assert.equal(tieredUsd, 1.575);
+});
