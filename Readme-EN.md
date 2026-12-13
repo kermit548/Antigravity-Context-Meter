@@ -55,8 +55,11 @@ Antigravity-Context-Meter/
 ├── Readme.md                   # Traditional Chinese documentation
 ├── Readme-EN.md                # English documentation
 ├── assets/
-│   └── logo.svg                # Plugin icon
+│   ├── logo.svg                # Plugin icon
+│   ├── screenshot-overlay.png  # Windows desktop floating overlay screenshot
+│   └── screenshot-panel.png    # Side panel screenshot
 └── sidecars/
+    ├── raw.js                  # Model fallback names, display overrides, and API pricing rules
     └── panel/
         ├── sidecar.json        # Sidecar AUX_PANE configuration
         ├── main.mjs            # Local Node.js HTTP server & Windows overlay launcher

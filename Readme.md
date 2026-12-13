@@ -2,6 +2,8 @@
 
 **語言 / Language**：繁體中文 | [English](Readme-EN.md)
 
+方格子介紹文：[【AI應用】手搓了一個不踩官方紅線的 Antigravity 上下文與 Token 監控面板（開源分享）](https://vocus.cc/article/6b114f0bfd8978000187088e)
+
 本專案為 Google Antigravity 官方 Sidecar 擴充外掛（`context-meter`），以純本機 `127.0.0.1` 官方 `language_server` Connect RPC 實作上下文視窗、輸出速度（TPS / TTFT）、Token 累計用量與官方額度池監控。整體實作零外部網路請求、零 `app.asar` 修補、零 OAuth 憑證擷取。
 
 ---
@@ -55,8 +57,11 @@ Antigravity-Context-Meter/
 ├── Readme.md                   # 繁體中文說明文件
 ├── Readme-EN.md                # 英文說明文件
 ├── assets/
-│   └── logo.svg                # 外掛圖示
+│   ├── logo.svg                # 外掛圖示
+│   ├── screenshot-overlay.png  # Windows 桌面浮動視窗截圖
+│   └── screenshot-panel.png    # 右側輔助面板截圖
 └── sidecars/
+    ├── raw.js                  # 模型備援名稱、顯示覆寫與 API 定價規則表
     └── panel/
         ├── sidecar.json        # Sidecar AUX_PANE 宣告
         ├── main.mjs            # Node.js 本機 HTTP 伺服器與 Windows 懸浮列管理

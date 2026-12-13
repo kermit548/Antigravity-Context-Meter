@@ -181,6 +181,9 @@ $labels = ConvertFrom-Json @'
   "openPluginPage": "\u958b\u555f\u8a72\u5916\u639b\u9801\u9762",
   "autoFollow": "\u81ea\u52d5\u8ddf\u96a8\u76ee\u524d\u5c0d\u8a71",
   "autoQuota": "\u81ea\u52d5\u8ffd\u8e64\u6700\u4f4e",
+  "capsuleTooltip": "\u5de6\u9375\u958b\u555f\u9078\u55ae\uff5c\u53f3\u9375\u6309\u4f4f\u62d6\u66f3\u8abf\u6574\u4f4d\u7f6e",
+  "alignAuto": "\u91cd\u8a2d\u5c0d\u9f4a\uff08\u76ee\u524d\uff1a\u81ea\u52d5\u5c0d\u9f4a\u6309\u9215\uff5c\u53ef\u53f3\u9375\u62d6\u66f3\uff09",
+  "alignManual": "\u6062\u5fa9\u81ea\u52d5\u5c0d\u9f4a\uff08\u76ee\u524d\uff1a\u624b\u52d5\u81ea\u8a02\u4f4d\u7f6e\uff09",
   "rounds": "\u8f2a",
   "stepsUnit": "\u6b65",
   "loading": "\u8f09\u5165\u4e2d..."
@@ -203,6 +206,65 @@ function Format-CompactTokens {
     if ($Num -ge 1000000.0) { return ("{0:N1}M" -f ($Num / 1000000.0)) }
     if ($Num -ge 1000.0) { return ("{0:N1}K" -f ($Num / 1000.0)) }
     return ([Math]::Round($Num)).ToString()
+}
+
+function Resolve-TopBarAnchorLeftPx {
+    param(
+        [object[]]$Buttons,
+        [hashtable]$Bounds,
+        [double]$ScaleX = 1.0
+    )
+    if (-not $Buttons -or $Buttons.Count -eq 0 -or -not $Bounds) { return $null }
+    $sorted = @($Buttons | Sort-Object { [double]$_.Left })
+    $deduped = New-Object System.Collections.ArrayList
+    foreach ($b in $sorted) {
+        if ($deduped.Count -gt 0) {
+            $prev = $deduped[$deduped.Count - 1]
+            if (([double]$b.Left - [double]$prev.Left) * $ScaleX -lt 6.0 -and [double]$b.Right -le ([double]$prev.Right + 6.0)) {
+                continue
+            }
+        }
+        [void]$deduped.Add($b)
+    }
+    if ($deduped.Count -eq 0) { return $null }
+
+    $groups = New-Object System.Collections.ArrayList
+    $curGroup = New-Object System.Collections.ArrayList
+    [void]$curGroup.Add($deduped[0])
+    for ($i = 1; $i -lt $deduped.Count; $i++) {
+        $prev = $deduped[$i - 1]
+        $cur = $deduped[$i]
+        $gapDip = ([double]$cur.Left - [double]$prev.Right) * $ScaleX
+        if ($gapDip -gt 28.0) {
+            [void]$groups.Add(@($curGroup.ToArray()))
+            $curGroup = New-Object System.Collections.ArrayList
+        }
+        [void]$curGroup.Add($cur)
+    }
+    [void]$groups.Add(@($curGroup.ToArray()))
+
+    $rightGroups = New-Object System.Collections.ArrayList
+    foreach ($g in $groups) {
+        $startDipFromLeft = ([double]$g[0].Left - [double]$Bounds.Left) * $ScaleX
+        $endDipFromLeft = ([double]$g[$g.Count - 1].Right - [double]$Bounds.Left) * $ScaleX
+        # Exclude the left-edge navigation group anchored near the window left edge
+        if ($startDipFromLeft -lt 180.0 -or $endDipFromLeft -lt 250.0) {
+            continue
+        }
+        [void]$rightGroups.Add($g)
+    }
+
+    if ($rightGroups.Count -ge 2) {
+        # Sidebar open: last group is window/pane controls, second-to-last is main conversation top-right options (red-box button)
+        $targetGroup = $rightGroups[$rightGroups.Count - 2]
+        return [double]$targetGroup[0].Left
+    }
+    if ($rightGroups.Count -eq 1) {
+        # Sidebar closed (or single right cluster): align left of its leftmost icon button
+        $onlyGroup = $rightGroups[0]
+        return [double]$onlyGroup[0].Left
+    }
+    return $null
 }
 
 $capsuleXaml = @'
@@ -311,6 +373,8 @@ $menuXaml = @'
               Background="#EEF2FF" Foreground="#1D4ED8" BorderThickness="0" FontSize="11.5" FontWeight="SemiBold" Cursor="Hand"/>
       <Button x:Name="BtnRefresh" Content="Refresh" HorizontalContentAlignment="Left" Padding="8,5" Margin="0,1"
               Background="Transparent" Foreground="#334155" BorderThickness="0" FontSize="11.5" Cursor="Hand"/>
+      <Button x:Name="BtnAlignMode" Content="Align" HorizontalContentAlignment="Left" Padding="8,5" Margin="0,1"
+              Background="Transparent" Foreground="#334155" BorderThickness="0" FontSize="11" Cursor="Hand"/>
       <Button x:Name="BtnHide" Content="Hide" HorizontalContentAlignment="Left" Padding="8,5" Margin="0,1"
               Background="Transparent" Foreground="#64748B" BorderThickness="0" FontSize="11.5" Cursor="Hand"/>
       <Button x:Name="BtnPluginPage" Content="Plugin" HorizontalContentAlignment="Left" Padding="8,5" Margin="0,1"
@@ -330,8 +394,10 @@ $menuWin.FindName('LblSpeed').Text = $labels.speed
 $menuWin.FindName('LblTokens').Text = $labels.tokens
 $menuWin.FindName('LblCache').Text = $labels.cache
 $menuWin.FindName('LblSteps').Text = $labels.steps
+$capsuleWin.FindName('CapsuleRoot').ToolTip = $labels.capsuleTooltip
 $menuWin.FindName('BtnMoreInfo').Content = $labels.moreInfo
 $menuWin.FindName('BtnRefresh').Content = $labels.refresh
+$menuWin.FindName('BtnAlignMode').Content = $labels.alignAuto
 $menuWin.FindName('BtnHide').Content = $labels.hideBar
 $menuWin.FindName('BtnPluginPage').Content = $labels.openPluginPage
 $menuWin.FindName('MenuModelHeader').Text = $labels.loading
@@ -361,6 +427,35 @@ if ($DryRun) {
     if (-not $UiaInteractiveCondition) {
         throw "DryRun UIA OrCondition assertion failed"
     }
+    $mockBounds = @{ Left = 0.0; Top = 0.0; Width = 1280.0; Height = 800.0 }
+    # Case 1: sidebar open (left nav + middle chat actions at 650..716 + right window controls at 1116..1276)
+    $btnsOpen = @(
+        @{ Left = 16; Right = 48; Top = 8; Bottom = 36; Width = 32; Height = 28 },
+        @{ Left = 56; Right = 88; Top = 8; Bottom = 36; Width = 32; Height = 28 },
+        @{ Left = 650; Right = 682; Top = 8; Bottom = 36; Width = 32; Height = 28 },
+        @{ Left = 688; Right = 720; Top = 8; Bottom = 36; Width = 32; Height = 28 },
+        @{ Left = 1116; Right = 1144; Top = 8; Bottom = 36; Width = 28; Height = 28 },
+        @{ Left = 1148; Right = 1176; Top = 8; Bottom = 36; Width = 28; Height = 28 },
+        @{ Left = 1180; Right = 1208; Top = 8; Bottom = 36; Width = 28; Height = 28 },
+        @{ Left = 1212; Right = 1240; Top = 8; Bottom = 36; Width = 28; Height = 28 },
+        @{ Left = 1244; Right = 1272; Top = 8; Bottom = 36; Width = 28; Height = 28 }
+    )
+    $anchorOpen = Resolve-TopBarAnchorLeftPx -Buttons $btnsOpen -Bounds $mockBounds -ScaleX 1.0
+    if ($anchorOpen -ne 650.0) { throw "DryRun Resolve-TopBarAnchorLeftPx sidebar-open expected 650, got $anchorOpen" }
+    # Case 2: sidebar closed (left nav + unified right actions starting at 1044)
+    $btnsClosed = @(
+        @{ Left = 16; Right = 48; Top = 8; Bottom = 36; Width = 32; Height = 28 },
+        @{ Left = 1044; Right = 1076; Top = 8; Bottom = 36; Width = 32; Height = 28 },
+        @{ Left = 1080; Right = 1112; Top = 8; Bottom = 36; Width = 32; Height = 28 },
+        @{ Left = 1116; Right = 1144; Top = 8; Bottom = 36; Width = 28; Height = 28 },
+        @{ Left = 1244; Right = 1272; Top = 8; Bottom = 36; Width = 28; Height = 28 }
+    )
+    $anchorClosed = Resolve-TopBarAnchorLeftPx -Buttons $btnsClosed -Bounds $mockBounds -ScaleX 1.0
+    if ($anchorClosed -ne 1044.0) { throw "DryRun Resolve-TopBarAnchorLeftPx sidebar-closed expected 1044, got $anchorClosed" }
+    # Case 3: only left group -> null fallback
+    $btnsLeftOnly = @(@{ Left = 16; Right = 48; Top = 8; Bottom = 36; Width = 32; Height = 28 })
+    $anchorNone = Resolve-TopBarAnchorLeftPx -Buttons $btnsLeftOnly -Bounds $mockBounds -ScaleX 1.0
+    if ($null -ne $anchorNone) { throw "DryRun Resolve-TopBarAnchorLeftPx left-only expected null, got $anchorNone" }
     Write-Output "OVERLAY_DRYRUN_OK"
     exit 0
 }
@@ -380,15 +475,29 @@ if (-not $sidecarUrl) { exit 1 }
 $httpClient = New-Object System.Net.Http.HttpClient
 $httpClient.Timeout = [TimeSpan]::FromSeconds(2.5)
 
+$DEFAULT_RIGHT_MARGIN = 244.0
+$DEFAULT_TOP_OFFSET = 4.0
+$ANCHOR_GAP_DIP = 8.0
+
 $state = @{
-    rightMargin = 168.0
-    topOffset = 4.0
+    posMode = 'auto'
+    autoRightMargin = $DEFAULT_RIGHT_MARGIN
+    rightMargin = $DEFAULT_RIGHT_MARGIN
+    topOffset = $DEFAULT_TOP_OFFSET
     dragging = $false
+    dragMoved = $false
     dragStartScreen = [System.Windows.Point]::new(0, 0)
-    dragStartRightMargin = 168.0
-    dragStartTopOffset = 4.0
+    dragStartRightMargin = $DEFAULT_RIGHT_MARGIN
+    dragStartTopOffset = $DEFAULT_TOP_OFFSET
     lastAgHwnd = [IntPtr]::Zero
     lastAgRightDip = 0.0
+    lastAgWidthDip = 1200.0
+    lastAgHeightDip = 800.0
+    lastAgWidthPx = 0
+    lastScanHwnd = [IntPtr]::Zero
+    lastAnchorScanAt = [DateTime]::MinValue
+    forceAnchorScan = $true
+    posLoaded = $false
     lastAgTitle = ""
     manualCascadeId = ""
     updatingCombo = $false
@@ -399,6 +508,53 @@ $state = @{
     openTimer = $null
     openSeq = $null
     shuttingDown = $false
+}
+
+function Update-AlignButtonText {
+    $btn = $menuWin.FindName('BtnAlignMode')
+    if (-not $btn) { return }
+    if ($state.posMode -eq 'manual') {
+        $btn.Content = $labels.alignManual
+        $btn.Foreground = ([System.Windows.Media.BrushConverter]::new()).ConvertFromString('#1D4ED8')
+    } else {
+        $btn.Content = $labels.alignAuto
+        $btn.Foreground = ([System.Windows.Media.BrushConverter]::new()).ConvertFromString('#334155')
+    }
+}
+
+function Sync-OverlayPosition {
+    param([string]$Action = 'get')
+    try {
+        $req = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Post, "$sidecarUrl/api/overlay-position")
+        if ($sidecarToken) {
+            [void]$req.Headers.TryAddWithoutValidation('x-sidecar-token', $sidecarToken)
+        }
+        $bodyObj = @{ action = $Action }
+        if ($Action -eq 'set') {
+            $bodyObj.mode = $state.posMode
+            $bodyObj.rightMargin = [Math]::Round([double]$state.rightMargin, 1)
+            $bodyObj.topOffset = [Math]::Round([double]$state.topOffset, 1)
+        }
+        $payload = $bodyObj | ConvertTo-Json -Compress
+        $req.Content = New-Object System.Net.Http.StringContent($payload, [System.Text.Encoding]::UTF8, 'application/json')
+        $resp = $httpClient.SendAsync($req).GetAwaiter().GetResult()
+        if ($resp.IsSuccessStatusCode) {
+            $parsed = ($resp.Content.ReadAsStringAsync().GetAwaiter().GetResult()) | ConvertFrom-Json
+            if ($parsed) {
+                $state.posMode = if ($parsed.mode -eq 'manual') { 'manual' } else { 'auto' }
+                if ($state.posMode -eq 'manual') {
+                    $state.rightMargin = [double]$parsed.rightMargin
+                    $state.topOffset = [double]$parsed.topOffset
+                } elseif ($Action -eq 'reset') {
+                    $state.autoRightMargin = $DEFAULT_RIGHT_MARGIN
+                    $state.rightMargin = $DEFAULT_RIGHT_MARGIN
+                    $state.topOffset = $DEFAULT_TOP_OFFSET
+                    $state.forceAnchorScan = $true
+                }
+            }
+        }
+    } catch { }
+    Update-AlignButtonText
 }
 
 function Request-Snapshot {
@@ -536,6 +692,7 @@ $capsuleWin.Add_MouseLeftButtonUp({
 $capsuleWin.Add_MouseRightButtonDown({
     param($s, $e)
     $state.dragging = $true
+    $state.dragMoved = $false
     $state.dragStartScreen = $capsuleWin.PointToScreen($e.GetPosition($capsuleWin))
     $state.dragStartRightMargin = $state.rightMargin
     $state.dragStartTopOffset = $state.topOffset
@@ -551,14 +708,24 @@ $capsuleWin.Add_MouseMove({
     $scaleY = if ($src -and $src.CompositionTarget) { $src.CompositionTarget.TransformFromDevice.M22 } else { 1.0 }
     $deltaX = ($cur.X - $state.dragStartScreen.X) * $scaleX
     $deltaY = ($cur.Y - $state.dragStartScreen.Y) * $scaleY
-    $state.rightMargin = [Math]::Max(8.0, $state.dragStartRightMargin - $deltaX)
-    $state.topOffset = [Math]::Max(0.0, $state.dragStartTopOffset + $deltaY)
+    if ([Math]::Abs($deltaX) -gt 2.0 -or [Math]::Abs($deltaY) -gt 2.0) {
+        $state.dragMoved = $true
+    }
+    $capW = if ($capsuleWin.ActualWidth -gt 20) { $capsuleWin.ActualWidth } else { 280.0 }
+    $maxRightMargin = [Math]::Max(80.0, $state.lastAgWidthDip - $capW - 8.0)
+    $maxTopOffset = [Math]::Max(40.0, $state.lastAgHeightDip - 40.0)
+    $state.rightMargin = [Math]::Max(8.0, [Math]::Min($maxRightMargin, $state.dragStartRightMargin - $deltaX))
+    $state.topOffset = [Math]::Max(0.0, [Math]::Min($maxTopOffset, $state.dragStartTopOffset + $deltaY))
 })
 
 $capsuleWin.Add_MouseRightButtonUp({
     if ($state.dragging) {
         $state.dragging = $false
         $capsuleWin.ReleaseMouseCapture()
+        if ($state.dragMoved) {
+            $state.posMode = 'manual'
+            Sync-OverlayPosition -Action 'set'
+        }
     }
 })
 
@@ -987,6 +1154,13 @@ $menuWin.FindName('BtnRefresh').Add_Click({
     Request-Snapshot -ForceQuota $true
 })
 
+$menuWin.FindName('BtnAlignMode').Add_Click({
+    $menuWin.Hide()
+    $state.posMode = 'auto'
+    Sync-OverlayPosition -Action 'reset'
+    $state.forceAnchorScan = $true
+})
+
 $menuWin.FindName('BtnHide').Add_Click({
     $state.shuttingDown = $true
     $menuWin.Close()
@@ -1116,6 +1290,75 @@ $menuWin.FindName('BtnPluginPage').Add_Click({
     Open-PluginSettingsPage -TargetHwnd $state.lastAgHwnd
 })
 
+function Get-TopBarAnchorRightMargin {
+    param(
+        [IntPtr]$Hwnd,
+        [double]$ScaleX,
+        [double]$CapWidthDip
+    )
+    if ($Hwnd -eq [IntPtr]::Zero) { return $null }
+    try {
+        $rootEl = [System.Windows.Automation.AutomationElement]::FromHandle($Hwnd)
+        if (-not $rootEl) { return $null }
+        $r = $rootEl.Current.BoundingRectangle
+        if ($r.IsEmpty -or $r.Width -le 0 -or $r.Height -le 0) { return $null }
+        $bounds = @{ Left = [double]$r.Left; Top = [double]$r.Top; Width = [double]$r.Width; Height = [double]$r.Height; Right = [double]$r.Left + [double]$r.Width }
+        $topStripLimitPx = $bounds.Top + (74.0 / $ScaleX)
+        $btnMaxTopPx = $bounds.Top + (56.0 / $ScaleX)
+        $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+        $queue = New-Object System.Collections.Queue
+        $queue.Enqueue([PSCustomObject]@{ El = $rootEl; Depth = 0 })
+        $buttons = New-Object System.Collections.ArrayList
+        $visited = 0
+
+        while ($queue.Count -gt 0 -and $visited -lt 220) {
+            $node = $queue.Dequeue()
+            $visited += 1
+            $el = $node.El
+            try {
+                $cur = $el.Current
+                $rect = $cur.BoundingRectangle
+                if ($node.Depth -gt 0) {
+                    if ($rect.IsEmpty -or $cur.IsOffscreen) { continue }
+                    # Prune any container starting below the title bar strip so chat DOM is never traversed
+                    if ($rect.Top -gt $topStripLimitPx -or ($rect.Top + $rect.Height) -lt $bounds.Top) { continue }
+                }
+                if ($cur.ControlType -eq [System.Windows.Automation.ControlType]::Button -and $cur.IsEnabled) {
+                    $wDip = $rect.Width * $ScaleX
+                    $hDip = $rect.Height * $ScaleX
+                    if ($wDip -ge 14.0 -and $wDip -le 54.0 -and $hDip -ge 14.0 -and $hDip -le 44.0 -and $rect.Top -ge $bounds.Top -and $rect.Top -le $btnMaxTopPx) {
+                        [void]$buttons.Add(@{
+                            Left = [double]$rect.Left
+                            Right = [double]$rect.Left + [double]$rect.Width
+                            Top = [double]$rect.Top
+                            Bottom = [double]$rect.Top + [double]$rect.Height
+                            Width = [double]$rect.Width
+                            Height = [double]$rect.Height
+                        })
+                    }
+                    continue
+                }
+                if ($node.Depth -lt 12) {
+                    $child = $walker.GetFirstChild($el)
+                    while ($null -ne $child) {
+                        $queue.Enqueue([PSCustomObject]@{ El = $child; Depth = $node.Depth + 1 })
+                        $child = $walker.GetNextSibling($child)
+                    }
+                }
+            } catch { }
+        }
+
+        $anchorLeftPx = Resolve-TopBarAnchorLeftPx -Buttons $buttons.ToArray() -Bounds $bounds -ScaleX $ScaleX
+        if ($null -eq $anchorLeftPx) { return $null }
+        $newMarginDip = ($bounds.Right - $anchorLeftPx) * $ScaleX + $ANCHOR_GAP_DIP
+        $maxSafeMargin = [Math]::Max(80.0, ($bounds.Width * $ScaleX) - $CapWidthDip - 200.0)
+        if ($newMarginDip -lt 8.0 -or $newMarginDip -gt $maxSafeMargin) { return $null }
+        return [Math]::Round($newMarginDip, 1)
+    } catch {
+        return $null
+    }
+}
+
 $timer = New-Object System.Windows.Threading.DispatcherTimer
 $timer.Interval = [TimeSpan]::FromMilliseconds(180)
 $timer.Add_Tick({
@@ -1159,6 +1402,10 @@ $timer.Add_Tick({
     $trackHwnd = $state.lastAgHwnd
 
     if ($isTargetActive -and $trackHwnd -ne [IntPtr]::Zero -and [CmWin32]::IsWindow($trackHwnd) -and -not [CmWin32]::IsIconic($trackHwnd)) {
+        if (-not $state.posLoaded) {
+            $state.posLoaded = $true
+            Sync-OverlayPosition -Action 'get'
+        }
         $rect = New-Object CmWin32+RECT
         if ([CmWin32]::GetRect($trackHwnd, [ref]$rect)) {
             if (-not $capsuleWin.IsVisible) {
@@ -1168,9 +1415,32 @@ $timer.Add_Tick({
             $scaleX = if ($src -and $src.CompositionTarget) { $src.CompositionTarget.TransformFromDevice.M11 } else { 1.0 }
             $scaleY = if ($src -and $src.CompositionTarget) { $src.CompositionTarget.TransformFromDevice.M22 } else { 1.0 }
             $rightDip = $rect.Right * $scaleX
+            $winWidthPx = $rect.Right - $rect.Left
             $state.lastAgRightDip = $rightDip
+            $state.lastAgWidthDip = $winWidthPx * $scaleX
+            $state.lastAgHeightDip = ($rect.Bottom - $rect.Top) * $scaleY
             $capW = if ($capsuleWin.ActualWidth -gt 20) { $capsuleWin.ActualWidth } else { 280.0 }
-            $capsuleWin.Left = [Math]::Max(8.0, $rightDip - $capW - $state.rightMargin)
+
+            if ($state.posMode -eq 'auto' -and -not $state.dragging) {
+                $nowUtc = [DateTime]::UtcNow
+                $winChanged = ($trackHwnd -ne $state.lastScanHwnd) -or ([Math]::Abs($winWidthPx - $state.lastAgWidthPx) -gt 4)
+                $scanDue = $state.forceAnchorScan -or $winChanged -or (($nowUtc - $state.lastAnchorScanAt).TotalMilliseconds -ge 1000)
+                if ($scanDue) {
+                    $state.forceAnchorScan = $false
+                    $state.lastScanHwnd = $trackHwnd
+                    $state.lastAgWidthPx = $winWidthPx
+                    $state.lastAnchorScanAt = $nowUtc
+                    $detectedMargin = Get-TopBarAnchorRightMargin -Hwnd $trackHwnd -ScaleX $scaleX -CapWidthDip $capW
+                    if ($null -ne $detectedMargin) {
+                        $state.autoRightMargin = $detectedMargin
+                    }
+                }
+                $state.rightMargin = $state.autoRightMargin
+                $state.topOffset = $DEFAULT_TOP_OFFSET
+            }
+
+            $minLeftDip = if ($state.posMode -eq 'auto') { ($rect.Left * $scaleX) + 200.0 } else { ($rect.Left * $scaleX) + 8.0 }
+            $capsuleWin.Left = [Math]::Max($minLeftDip, $rightDip - $capW - $state.rightMargin)
             $capsuleWin.Top = ($rect.Top * $scaleY) + $state.topOffset
             if ($menuWin.IsVisible) {
                 Update-MenuPosition

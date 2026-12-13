@@ -13,28 +13,56 @@ function readAsset(filename) {
   return readFileSync(join(__dirname, filename), 'utf-8');
 }
 
+const DEFAULT_OVERLAY_POSITION = { mode: 'auto', rightMargin: 244, topOffset: 4 };
+
+function normalizeOverlayPosition(raw) {
+  const mode = raw?.mode === 'manual' ? 'manual' : 'auto';
+  const rm = Number(raw?.rightMargin);
+  const to = Number(raw?.topOffset);
+  return {
+    mode,
+    rightMargin: Number.isFinite(rm) ? Math.min(3200, Math.max(8, Math.round(rm * 10) / 10)) : DEFAULT_OVERLAY_POSITION.rightMargin,
+    topOffset: Number.isFinite(to) ? Math.min(600, Math.max(0, Math.round(to * 10) / 10)) : DEFAULT_OVERLAY_POSITION.topOffset,
+  };
+}
+
 function loadSettings() {
   try {
     const raw = readFileSync(SETTINGS_PATH, 'utf-8');
     const parsed = JSON.parse(raw);
-    return { trackedBucketId: String(parsed?.trackedBucketId || '').trim() };
+    return {
+      trackedBucketId: String(parsed?.trackedBucketId || '').trim(),
+      overlayPosition: normalizeOverlayPosition(parsed?.overlayPosition),
+    };
   } catch {
-    return { trackedBucketId: '' };
+    return {
+      trackedBucketId: '',
+      overlayPosition: { ...DEFAULT_OVERLAY_POSITION },
+    };
   }
 }
 
-function saveSettings(settings) {
+let currentSettings = loadSettings();
+
+function saveSettings(patch) {
+  currentSettings = {
+    trackedBucketId: patch?.trackedBucketId !== undefined
+      ? String(patch.trackedBucketId || '').trim()
+      : currentSettings.trackedBucketId,
+    overlayPosition: patch?.overlayPosition !== undefined
+      ? normalizeOverlayPosition(patch.overlayPosition)
+      : currentSettings.overlayPosition,
+  };
   try {
-    writeFileSync(SETTINGS_PATH, JSON.stringify({ trackedBucketId: String(settings?.trackedBucketId || '').trim() }, null, 2), 'utf-8');
+    writeFileSync(SETTINGS_PATH, JSON.stringify(currentSettings, null, 2), 'utf-8');
   } catch {
     // Ignore write failures in read-only environments; in-memory state still works
   }
 }
 
 const app = new SidecarApp();
-const initialSettings = loadSettings();
 const telemetryService = createTelemetryService({
-  initialTrackedBucketId: initialSettings.trackedBucketId,
+  initialTrackedBucketId: currentSettings.trackedBucketId,
 });
 let listenPort = Number(process.env.ANTIGRAVITY_SIDECAR_WEB_PORT || 0);
 
@@ -136,6 +164,25 @@ app.api('/api/tracked-quota', async (data) => {
   const trackedBucketId = telemetryService.setTrackedBucketId(data?.bucketId || '');
   saveSettings({ trackedBucketId });
   return { trackedBucketId };
+});
+
+app.api('/api/overlay-position', async (data) => {
+  const action = String(data?.action || 'get');
+  if (action === 'reset') {
+    saveSettings({ overlayPosition: { ...DEFAULT_OVERLAY_POSITION } });
+    return currentSettings.overlayPosition;
+  }
+  if (action === 'set') {
+    saveSettings({
+      overlayPosition: {
+        mode: data?.mode === 'manual' ? 'manual' : 'auto',
+        rightMargin: data?.rightMargin ?? currentSettings.overlayPosition.rightMargin,
+        topOffset: data?.topOffset ?? currentSettings.overlayPosition.topOffset,
+      },
+    });
+    return currentSettings.overlayPosition;
+  }
+  return currentSettings.overlayPosition;
 });
 
 app.api('/api/overlay', async (data) => {
