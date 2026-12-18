@@ -546,3 +546,46 @@ body {
   color: var(--cm-muted);
   font-variant-numeric: tabular-nums;
 }
+
+.scope-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 7px;
+}
+
+.scope-banner.scope-conv {
+  background: rgba(56, 189, 248, 0.12);
+  border-left: 3px solid #38bdf8;
+}
+
+.scope-banner.scope-acct {
+  background: rgba(167, 139, 250, 0.14);
+  border-left: 3px solid #a78bfa;
+  margin-top: 4px;
+}
+
+.scope-title {
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.scope-conv .scope-title { color: #7dd3fc; }
+.scope-acct .scope-title { color: #ddd6fe; }
+
+.scope-desc {
+  font-size: 10.5px;
+}
+
+.scope-conv .scope-desc { color: #bae6fd; }
+.scope-acct .scope-desc { color: #ede9fe; }
+
+.card-scope-conv {
+  border-left: 3px solid rgba(56, 189, 248, 0.75);
+}
+
+.card-scope-acct {
+  border-left: 3px solid rgba(167, 139, 250, 0.75);
+}

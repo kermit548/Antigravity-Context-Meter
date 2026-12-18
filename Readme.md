@@ -1,4 +1,4 @@
-# Antigravity 上下文與 token 用量面板（v0.3.0）
+# Antigravity 上下文與 token 用量面板（v0.4.0）
 
 **語言 / Language**：繁體中文 | [English](Readme-EN.md)
 
@@ -39,14 +39,18 @@
   - 內建官方 API 定價換算（Gemini 4 / 3 / 2.5 與 Claude Opus / Sonnet），於明細列追加 `相當於 $X.XX USD`。
 - **雙邊同步鎖定追蹤配額（v0.3.0 新增）**：
   - 支援於右側面板釘選特定配額池，或於 Windows 懸浮選單切換追蹤目標（含自動追蹤最低與指定池找不到時之自動降級），並持久化儲存於 `sidecars/panel/settings.json`。
+- **作用域區隔、懸浮列自動對齊與模型目錄獨立化（v0.4.0 新增）**：
+  - 右側面板加入「目前對話範圍」與「整個帳號範圍」分隔帶及左側色條，清楚區分單一對話與全帳號跨對話統計。
+  - Windows 懸浮列自動對齊標題列右側按鈕並隨側欄開關動態調整，右鍵拖曳後持久化儲存於 `settings.json`。
+  - 模型備援名稱、顯示覆寫與定價規則獨立抽離至 `sidecars/raw.js`，並於用量分佈底部追加區間總 USD 估算。
 
 ### 1.2 三層互動介面
 
 | 介面層級 | 檔案位置 | 功能說明 |
 | --- | --- | --- |
-| 桌面懸浮狀態膠囊（紅框） | `sidecars/panel/overlay.ps1` | Windows 原生 WPF 懸浮膠囊，自動吸附於 Antigravity 視窗右上角（最小化按鈕左側，支援右鍵拖曳調位），僅在 Antigravity 作用中顯示。即時顯示最緊縮配額池百分比與週期（`5h` / `7d`）、上下文使用率、即時 `tok/s` 與累計 Token。 |
-| 精簡資訊下拉面板（橘框） | `sidecars/panel/overlay.ps1` | 左鍵點擊懸浮膠囊展開。支援「自動跟隨目前對話」與手動切換對話選單、追蹤配額池下拉切換、7 項核心數據總覽、`在側邊欄開啟資訊面板`、`重新整理（對話＋額度）`、`隱藏懸浮列`，以及 `開啟該外掛頁面`（透過 UIA 自動依序點選 `Plugins` → `Installed` → `Context & Token Meter`）。 |
-| 原生右側輔助面板（`AUX_PANE`） | `sidecars/panel/index.html`、`app.js`、`styles.css` | 整合於 Antigravity 右側邊欄的完整儀表板，提供懸浮列開關、對話切換、上下文進度與快取拆解條、最近 12 步請求明細表、各模型 `5h` 與每週配額重置倒數及 `追蹤` 釘選鈕，以及 `5 小時` / `24 小時` / `7 天` / `30 天` 各模型用量分佈與 USD 換算。 |
+| 桌面懸浮狀態膠囊（紅框） | `sidecars/panel/overlay.ps1` | Windows 原生 WPF 懸浮膠囊，預設自動對齊主對話標題列選項按鈕左側並隨側欄開關動態跟隨，支援右鍵拖曳調整位置並持久化至 `settings.json`，僅在 Antigravity 作用中顯示。即時顯示追蹤配額池百分比與週期（`5h` / `7d`）、上下文使用率、即時 `tok/s` 與累計 Token。 |
+| 精簡資訊下拉面板（橘框） | `sidecars/panel/overlay.ps1` | 左鍵點擊懸浮膠囊展開。支援「自動跟隨目前對話」與手動切換對話選單、追蹤配額池下拉切換、7 項核心數據總覽、`在側邊欄開啟資訊面板`、`重新整理（對話＋額度）`、`定位模式（重設／恢復自動對齊）`、`隱藏懸浮列`，以及 `開啟該外掛頁面`（透過 UIA 自動依序點選 `Plugins` → `Installed` → `Context & Token Meter`）。 |
+| 原生右側輔助面板（`AUX_PANE`） | `sidecars/panel/index.html`、`app.js`、`styles.css` | 整合於 Antigravity 右側邊欄的完整儀表板，提供懸浮列開關、對話切換、上下雙色作用域分隔（目前對話範圍 vs. 整個帳號範圍）、上下文進度與快取拆解條、最近 12 步請求明細表、各模型 `5h` 與每週配額重置倒數及 `追蹤` 釘選鈕，以及 `5 小時` / `24 小時` / `7 天` / `30 天` 各模型用量分佈與單模型／區間總 USD 換算。 |
 
 ### 1.3 儲存庫目錄結構
 
@@ -54,6 +58,7 @@
 Antigravity-Context-Meter/
 ├── .gitignore
 ├── plugin.json                 # Antigravity 外掛清單
+├── CHANGELOG.md                # 版本更新歷程（v0.1.0–v0.4.0）
 ├── Readme.md                   # 繁體中文說明文件
 ├── Readme-EN.md                # 英文說明文件
 ├── assets/
@@ -66,7 +71,7 @@ Antigravity-Context-Meter/
         ├── sidecar.json        # Sidecar AUX_PANE 宣告
         ├── main.mjs            # Node.js 本機 HTTP 伺服器與 Windows 懸浮列管理
         ├── metrics.mjs         # 127.0.0.1 RPC 客戶端與遙測計算模組
-        ├── metrics.test.mjs    # 10 項核心單元測試
+        ├── metrics.test.mjs    # 11 項核心單元測試
         ├── index.html          # 右側輔助面板頁面
         ├── styles.css          # 面板樣式
         ├── app.js              # 前端輪詢與渲染邏輯
@@ -119,6 +124,8 @@ Antigravity-Context-Meter/
 ### 3.2 三款開源監控工具技術風險比較
 
 以下技術風險說明係依據各專案公開原始碼實際實作機制所作之安全評估：
+
+> 本對照表基於 2026-12-02 資料，未持續追蹤後續各專案是否依照官方使用條款做出修改。
 
 | 工具名稱 | 關鍵技術行為 | 潛在風險分析 |
 | --- | --- | --- |

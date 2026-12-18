@@ -1,4 +1,4 @@
-# Antigravity Context & Token Meter (v0.3.0)
+# Antigravity Context & Token Meter (v0.4.0)
 
 **Language / 語言**：[繁體中文](Readme.md) | English
 
@@ -37,14 +37,18 @@ An official Google Antigravity Sidecar UI plugin (`context-meter`) that monitors
   - Estimates API-equivalent USD cost using official per-1M token pricing (Gemini 4 / 3 / 2.5 and Claude Opus / Sonnet) as `相當於 $X.XX USD`.
 - **Synced Tracked Quota Selection (New in v0.3.0)**:
   - Supports pinning a specific quota bucket in the side panel or switching via the Windows floating menu (with auto-lowest fallback when unset or missing), persisted in `sidecars/panel/settings.json`.
+- **Scope Separation, Titlebar Auto-Alignment & Model Catalog (New in v0.4.0)**:
+  - Added "Current Conversation" and "Account-Wide" scope banners with colored left card accents to separate per-conversation telemetry from cross-conversation account usage.
+  - Windows floating overlay auto-aligns with titlebar action buttons across sidebar toggles and persists manual right-drag positions in `settings.json`.
+  - Extracted model fallback names, display overrides, and API pricing rules into `sidecars/raw.js`, plus total estimated USD in the distribution footer.
 
 ### 1.2 Three-Tier User Interface
 
 | UI Surface | File(s) | Description |
 | --- | --- | --- |
-| Floating Status Capsule (Red Box) | `sidecars/panel/overlay.ps1` | Native Windows WPF capsule anchored to the top-right of the Antigravity window (left of the Minimize button, right-click draggable, auto-hides when unfocused or minimized). Displays tightest quota % and window (`5h` / `7d`), context usage %, live `tok/s`, and total tokens. |
-| Compact Info Dropdown (Orange Box) | `sidecars/panel/overlay.ps1` | Left-click the capsule to open. Includes auto-follow / manual conversation selector, tracked quota pool selector, 7 core metric rows, `Open Side Panel`, `Refresh (Conv + Quota)`, `Hide Floating Bar`, and `Open Plugin Page` (multi-stage UIA navigation through `Plugins` → `Installed` → `Context & Token Meter`). |
-| Native Side Panel (`AUX_PANE`) | `sidecars/panel/index.html`, `app.js`, `styles.css` | Full dashboard inside Antigravity's right auxiliary pane with floating-bar toggle, conversation switcher, context progress & cache split bar, last 12 planner steps table, official `5h` / weekly quota pool countdowns with pin toggles, and a `5h` / `24h` / `7d` / `30d` per-model usage distribution breakdown with USD cost estimates. |
+| Floating Status Capsule (Red Box) | `sidecars/panel/overlay.ps1` | Native Windows WPF capsule anchored by default to the left of the main conversation titlebar options button (auto-realigning when toggling the side panel, right-click draggable with persistent position saved to `settings.json`, auto-hides when unfocused or minimized). Displays tracked quota % and window (`5h` / `7d`), context usage %, live `tok/s`, and total tokens. |
+| Compact Info Dropdown (Orange Box) | `sidecars/panel/overlay.ps1` | Left-click the capsule to open. Includes auto-follow / manual conversation selector, tracked quota pool selector, 7 core metric rows, `Open Side Panel`, `Refresh (Conv + Quota)`, `Alignment Mode (Reset / Restore Auto-Align)`, `Hide Floating Bar`, and `Open Plugin Page` (multi-stage UIA navigation through `Plugins` → `Installed` → `Context & Token Meter`). |
+| Native Side Panel (`AUX_PANE`) | `sidecars/panel/index.html`, `app.js`, `styles.css` | Full dashboard inside Antigravity's right auxiliary pane with floating-bar toggle, conversation switcher, dual-color scope separation ("Current Conversation" vs. "Account-Wide"), context progress & cache split bar, last 12 planner steps table, official `5h` / weekly quota pool countdowns with pin toggles, and a `5h` / `24h` / `7d` / `30d` per-model usage distribution breakdown with per-model and period-total USD cost estimates. |
 
 ### 1.3 Repository Structure
 
@@ -52,6 +56,7 @@ An official Google Antigravity Sidecar UI plugin (`context-meter`) that monitors
 Antigravity-Context-Meter/
 ├── .gitignore
 ├── plugin.json                 # Antigravity plugin manifest
+├── CHANGELOG.md                # Version history (v0.1.0–v0.4.0)
 ├── Readme.md                   # Traditional Chinese documentation
 ├── Readme-EN.md                # English documentation
 ├── assets/
@@ -64,7 +69,7 @@ Antigravity-Context-Meter/
         ├── sidecar.json        # Sidecar AUX_PANE configuration
         ├── main.mjs            # Local Node.js HTTP server & Windows overlay launcher
         ├── metrics.mjs         # 127.0.0.1 RPC client & telemetry analyzer
-        ├── metrics.test.mjs    # 10 core unit tests
+        ├── metrics.test.mjs    # 11 core unit tests
         ├── index.html          # Side panel HTML
         ├── styles.css          # Side panel styles
         ├── app.js              # Frontend polling & rendering logic
@@ -117,6 +122,8 @@ Under the official Google Antigravity Terms of Service (`https://antigravity.goo
 ### 3.2 Risk Comparison of Three Existing Open-Source Tools
 
 The following comparison is based on direct source-code inspection of each repository:
+
+> Note: This comparison table is based on data as of 2026-12-02 and does not continuously track whether those projects have subsequently been modified to comply with the official Terms of Service.
 
 | Tool | Observed Technical Mechanism | Risk Assessment |
 | --- | --- | --- |

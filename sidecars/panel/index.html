@@ -34,6 +34,11 @@
       </div>
     </header>
 
+    <div class="scope-banner scope-conv">
+      <span class="scope-title">目前對話範圍</span>
+      <span class="scope-desc">以下 2 張卡僅統計選定對話</span>
+    </div>
+
     <!-- Conversation Selector -->
     <section class="conv-bar">
       <label class="conv-label" for="convSelect">監控對話</label>
@@ -43,7 +48,7 @@
     <div class="error-banner hidden" id="errorBanner"></div>
 
     <!-- Card 1: Context Window -->
-    <section class="card" id="contextCard">
+    <section class="card card-scope-conv" id="contextCard">
       <div class="card-head">
         <h2>上下文視窗</h2>
         <span class="status-pill safe" id="ctxStatusPill">安全值</span>
@@ -66,7 +71,7 @@
     </section>
 
     <!-- Card 2: Speed & Token Totals -->
-    <section class="card">
+    <section class="card card-scope-conv">
       <div class="card-head">
         <h2>生成速度與累積用量</h2>
         <span class="muted" id="sessionStepCount">0 輪回應</span>
@@ -85,7 +90,7 @@
           <div class="kpi-val" id="kpiAvgTps">--</div>
         </div>
         <div class="kpi-tile">
-          <div class="kpi-label">總計 Token</div>
+          <div class="kpi-label">本對話總計 Token</div>
           <div class="kpi-val" id="kpiTotalTokens">0</div>
         </div>
       </div>
@@ -116,8 +121,13 @@
       </details>
     </section>
 
+    <div class="scope-banner scope-acct">
+      <span class="scope-title">整個帳號範圍</span>
+      <span class="scope-desc">跨全部對話・不隨上方切換</span>
+    </div>
+
     <!-- Card 3: Official Quota Pools -->
-    <section class="card">
+    <section class="card card-scope-acct">
       <div class="card-head">
         <h2>官方配額池</h2>
         <span class="muted" id="quotaPlanText">--</span>
@@ -127,7 +137,7 @@
     </section>
 
     <!-- Card 4: Model Usage Distribution -->
-    <section class="card" id="usageDistCard">
+    <section class="card card-scope-acct" id="usageDistCard">
       <div class="card-head">
         <h2>各模型用量分佈</h2>
         <div class="range-tabs" id="usageRangeTabs" role="tablist" aria-label="統計期間">
