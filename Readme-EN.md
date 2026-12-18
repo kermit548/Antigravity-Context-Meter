@@ -1,4 +1,4 @@
-# Antigravity Context & Token Meter (v0.4.0)
+# Antigravity Context & Token Meter (v0.4.1)
 
 **Language / 語言**：[繁體中文](Readme.md) | English
 
@@ -41,6 +41,8 @@ An official Google Antigravity Sidecar UI plugin (`context-meter`) that monitors
   - Added "Current Conversation" and "Account-Wide" scope banners with colored left card accents to separate per-conversation telemetry from cross-conversation account usage.
   - Windows floating overlay auto-aligns with titlebar action buttons across sidebar toggles and persists manual right-drag positions in `settings.json`.
   - Extracted model fallback names, display overrides, and API pricing rules into `sidecars/raw.js`, plus total estimated USD in the distribution footer.
+- **Added Gemini Helium Model Data (New in v0.4.1)**:
+  - Added fallback names for `MODEL_PLACEHOLDER_M556`–`M559`, `M561`, and `M562`, tiered display overrides for `M561` / `M562`, and the `helium` API pricing rule in `sidecars/raw.js`.
 
 ### 1.2 Three-Tier User Interface
 
@@ -56,7 +58,7 @@ An official Google Antigravity Sidecar UI plugin (`context-meter`) that monitors
 Antigravity-Context-Meter/
 ├── .gitignore
 ├── plugin.json                 # Antigravity plugin manifest
-├── CHANGELOG.md                # Version history (v0.1.0–v0.4.0)
+├── CHANGELOG.md                # Version history (v0.1.0–v0.4.1)
 ├── Readme.md                   # Traditional Chinese documentation
 ├── Readme-EN.md                # English documentation
 ├── assets/

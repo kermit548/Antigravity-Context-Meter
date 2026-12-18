@@ -4,6 +4,15 @@ All notable changes to **Antigravity Context & Token Meter** are documented in t
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1] - 2026-12-19
+
+### Added
+
+- **新增 Gemini Helium 模型資料（`sidecars/raw.js`）**：
+  - `MODEL_DISPLAY_OVERRIDES`：新增 `MODEL_PLACEHOLDER_M561`（`Gemini Helium (High - Tiered)`）與 `MODEL_PLACEHOLDER_M562`（`Gemini Helium (XHigh - Tiered)`），區隔同名分流版與標準版。
+  - `MODEL_FALLBACK_NAMES`：收錄 `M556`、`M557`、`M558`、`M559`、`M561`、`M562` 共 6 個 Gemini Helium 代號備援名稱。
+  - `MODEL_PRICING_RULES`：新增 `gemini` + `helium` 定價規則（每 1M tokens：`input: 1.5`、`cache: 0.075`、`output: 7.5` USD）。
+
 ## [0.4.0] - 2026-12-18
 
 ### Added
@@ -56,7 +65,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - 提供上下文視窗使用率與燈號（`< 80k` / `80k–140k` / `>= 140k`）、最新及加權平均輸出速度（`TPS` / `TTFT`）、快取命中率、近期 12 筆請求明細、60 秒配額快取及自動對話追隨。
 - **雙介面與測試驗證**：提供原生右側輔助面板與 Windows WPF 桌面懸浮膠囊／下拉選單（`overlay.ps1`），並附帶 `metrics.test.mjs` 單元測試與 `overlay.ps1 -DryRun` 驗證腳本。
 
-[0.4.0]: https://github.com/kermit548/Antigravity-Context-Meter/compare/v0.3.0...HEAD
+[0.4.1]: https://github.com/kermit548/Antigravity-Context-Meter/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/kermit548/Antigravity-Context-Meter/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/kermit548/Antigravity-Context-Meter/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/kermit548/Antigravity-Context-Meter/releases/tag/v0.2.0
 [0.1.0]: https://github.com/kermit548/Antigravity-Context-Meter/commits/af7b4bb

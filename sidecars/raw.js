@@ -2,6 +2,8 @@
 export const MODEL_DISPLAY_OVERRIDES = Object.freeze({
   MODEL_PLACEHOLDER_M530: 'Gemini 4 Hydrogen (High - Tiered)',
   MODEL_PLACEHOLDER_M531: 'Gemini 4 Hydrogen (XHigh - Tiered)',
+  MODEL_PLACEHOLDER_M561: 'Gemini Helium (High - Tiered)',
+  MODEL_PLACEHOLDER_M562: 'Gemini Helium (XHigh - Tiered)',
   MODEL_GOOGLE_GEMINI_2_5_FLASH: 'Gemini 3.5 Flash Lite (2.5 Flash)',
   MODEL_GOOGLE_GEMINI_2_5_FLASH_LITE: 'Gemini 3.5 Flash Lite (2.5 Lite)',
   MODEL_GOOGLE_GEMINI_2_5_FLASH_THINKING: 'Gemini 3.5 Flash Lite (2.5 Thinking)',
@@ -9,6 +11,14 @@ export const MODEL_DISPLAY_OVERRIDES = Object.freeze({
 
 // Fallback display names for Antigravity model IDs removed from live GetAvailableModels/GetUserStatus.
 export const MODEL_FALLBACK_NAMES = Object.freeze({
+  // Gemini Helium
+  MODEL_PLACEHOLDER_M556: 'Gemini Helium (High)',
+  MODEL_PLACEHOLDER_M557: 'Gemini Helium (Medium)',
+  MODEL_PLACEHOLDER_M558: 'Gemini Helium (Low)',
+  MODEL_PLACEHOLDER_M559: 'Gemini Helium (XHigh)',
+  MODEL_PLACEHOLDER_M561: 'Gemini Helium (High - Tiered)',
+  MODEL_PLACEHOLDER_M562: 'Gemini Helium (XHigh - Tiered)',
+
   // Gemini 4
   MODEL_PLACEHOLDER_M417: 'Gemini 4 Argon (High)',
   MODEL_PLACEHOLDER_M418: 'Gemini 4 Argon (Medium)',
@@ -80,6 +90,9 @@ export const MODEL_FALLBACK_NAMES = Object.freeze({
 // Official API-equivalent per-1M token pricing (USD). Order matters: specific rules precede broader ones.
 // Source: https://aistudio.google.com/docs/pricing (Gemini 3.8/3.7 Flash reflect introductory pricing through 2026-12-31).
 export const MODEL_PRICING_RULES = Object.freeze([
+  // Gemini Helium
+  { match: (s) => s.includes('gemini') && s.includes('helium'), input: 1.5, cache: 0.075, output: 7.5 },
+
   // Gemini 4
   { match: (s) => s.includes('gemini') && (s.includes('carbon') || s.includes('argon')), input: 4.0, cache: 0.4, output: 20.0 },
   { match: (s) => s.includes('gemini') && s.includes('neon'), input: 3.0, cache: 0.15, output: 15.0 },

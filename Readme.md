@@ -1,4 +1,4 @@
-# Antigravity 上下文與 token 用量面板（v0.4.0）
+# Antigravity 上下文與 token 用量面板（v0.4.1）
 
 **語言 / Language**：繁體中文 | [English](Readme-EN.md)
 
@@ -43,6 +43,8 @@
   - 右側面板加入「目前對話範圍」與「整個帳號範圍」分隔帶及左側色條，清楚區分單一對話與全帳號跨對話統計。
   - Windows 懸浮列自動對齊標題列右側按鈕並隨側欄開關動態調整，右鍵拖曳後持久化儲存於 `settings.json`。
   - 模型備援名稱、顯示覆寫與定價規則獨立抽離至 `sidecars/raw.js`，並於用量分佈底部追加區間總 USD 估算。
+- **新增 Gemini Helium 模型資料（v0.4.1 新增）**：
+  - 於 `sidecars/raw.js` 補齊 `MODEL_PLACEHOLDER_M556`–`M559`、`M561`、`M562` 備援名稱、`M561` / `M562` Tiered 分流版顯示覆寫與 `helium` API 定價規則。
 
 ### 1.2 三層互動介面
 
@@ -58,7 +60,7 @@
 Antigravity-Context-Meter/
 ├── .gitignore
 ├── plugin.json                 # Antigravity 外掛清單
-├── CHANGELOG.md                # 版本更新歷程（v0.1.0–v0.4.0）
+├── CHANGELOG.md                # 版本更新歷程（v0.1.0–v0.4.1）
 ├── Readme.md                   # 繁體中文說明文件
 ├── Readme-EN.md                # 英文說明文件
 ├── assets/
