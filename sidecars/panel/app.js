@@ -18,6 +18,43 @@ let pollTimer = null;
 let usagePollTimer = null;
 let inFlight = false;
 let usageReqSeq = 0;
+let standaloneSessionToken = '';
+let standaloneAuthReady = null;
+
+function ensureStandaloneAuth() {
+  if (window.sidecar?.fetch) return Promise.resolve(true);
+  if (standaloneAuthReady) return standaloneAuthReady;
+  const params = new URLSearchParams(window.location.search);
+  const ticket = params.get('ticket') || '';
+  if (!ticket) return Promise.resolve(false);
+  window.history.replaceState(null, '', window.location.pathname || '/');
+  standaloneAuthReady = fetch('/api/standalone-exchange', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ticket }),
+  })
+    .then(async (res) => {
+      if (!res.ok) return false;
+      const data = await res.json();
+      if (!data?.sessionToken) return false;
+      standaloneSessionToken = String(data.sessionToken);
+      return true;
+    })
+    .catch(() => false);
+  return standaloneAuthReady;
+}
+
+async function apiFetch(path, options = {}) {
+  if (window.sidecar?.fetch) {
+    return window.sidecar.fetch(path, options);
+  }
+  await ensureStandaloneAuth();
+  const headers = { ...(options.headers || {}) };
+  if (standaloneSessionToken) {
+    headers['x-standalone-token'] = standaloneSessionToken;
+  }
+  return fetch(path, { ...options, headers });
+}
 
 const el = (id) => document.getElementById(id);
 
@@ -123,8 +160,7 @@ function renderStepsTable(steps) {
 
 async function setTrackedQuota(bucketId) {
   try {
-    const fetcher = window.sidecar?.fetch || fetch;
-    const res = await fetcher('/api/tracked-quota', {
+    const res = await apiFetch('/api/tracked-quota', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ bucketId: bucketId || '' }),
@@ -295,8 +331,7 @@ async function fetchSnapshot(forceQuota = false) {
 
   try {
     const endpoint = forceQuota ? '/api/refresh-quota' : '/api/snapshot';
-    const fetcher = window.sidecar?.fetch || fetch;
-    const res = await fetcher(endpoint, {
+    const res = await apiFetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ cascadeId: selectedConversationId, source: 'panel' }),
@@ -415,8 +450,7 @@ function renderUsageDistribution(data) {
 async function fetchUsageDistribution(force = false) {
   const seq = ++usageReqSeq;
   try {
-    const fetcher = window.sidecar?.fetch || fetch;
-    const res = await fetcher('/api/usage-distribution', {
+    const res = await apiFetch('/api/usage-distribution', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ window: selectedUsageWindow, force }),
@@ -487,8 +521,7 @@ el('usageRangeTabs').addEventListener('click', (e) => {
 async function callOverlay(action) {
   const btn = el('overlayToggleBtn');
   try {
-    const fetcher = window.sidecar?.fetch || fetch;
-    const res = await fetcher('/api/overlay', {
+    const res = await apiFetch('/api/overlay', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action }),
@@ -521,7 +554,10 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-void fetchSnapshot(false);
-void fetchUsageDistribution(false);
-void callOverlay('status');
-startPolling();
+void (async () => {
+  await ensureStandaloneAuth();
+  void fetchSnapshot(false);
+  void fetchUsageDistribution(false);
+  void callOverlay('status');
+  startPolling();
+})();

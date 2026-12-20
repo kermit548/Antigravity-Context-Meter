@@ -1,5 +1,5 @@
 ---
-description: Antigravity Context & Token Meter 專案改版同步規則
+description: Antigravity Context & Token Meter 專案改版同步與專案筆記規則
 ---
 
 # 改版同步規則
@@ -17,3 +17,10 @@ description: Antigravity Context & Token Meter 專案改版同步規則
    - 更新 `1.3` 目錄結構中的 `CHANGELOG.md` 版本區間（如 `v0.1.0–v{X.Y.Z}`）及其他有異動的檔案或測試數量。
 5. **其他檔案**：同步更新步驟 1 搜尋到的所有其他現行版本號引用。
 6. **同步至外掛安裝目錄並回報**：將本次更新的檔案同步至 `%USERPROFILE%\.gemini\config\plugins\context-meter\` 並以雜湊確認一致；回報異動清單與未執行的 Git 動作（未獲指令前不主動執行 `git commit`、`git push` 或建立 Tag）。
+
+# 專案筆記處理規則
+
+當 `project_notes.md` 內的計劃已明確執行完畢後，必須主動詢問使用者選擇以下哪一種處理方式，不得自行決定或覆蓋：
+
+1. **清空 `project_notes.md`**：移除已完成之計劃內容，恢復空白待記狀態。
+2. **依收工流程處理（移至已完成）**：按 `/antigravity-workflow` 收工格式，將已執行項目移至「完成事項」，並同步整理「下一步」與「踩坑紀錄」。

@@ -4,6 +4,7 @@ import {
   aggregateModelUsage,
   analyzeTrajectory,
   callLsRpc,
+  createStandaloneTicketStore,
   createTelemetryService,
   estimateModelCostUsd,
   extractUsageSteps,
@@ -600,4 +601,32 @@ test('parseModelsCatalog and aggregateModelUsage fall back to raw.js for removed
     outputTokens: 100_000,
   });
   assert.equal(tieredUsd, 1.575);
+});
+
+test('createStandaloneTicketStore enforces single-use exchange, TTL expiry, and session cap', () => {
+  let now = 10_000;
+  let seq = 0;
+  const store = createStandaloneTicketStore({
+    ttlMs: 30_000,
+    nowFn: () => now,
+    tokenFn: () => `tok-${++seq}`,
+    maxSessions: 2,
+  });
+
+  const { ticket, expiresInMs } = store.issueTicket();
+  assert.equal(expiresInMs, 30_000);
+  const s1 = store.exchangeTicket(ticket);
+  assert.ok(s1);
+  assert.equal(store.isValidSession(s1), true);
+  assert.equal(store.exchangeTicket(ticket), null);
+
+  const expired = store.issueTicket().ticket;
+  now += 31_000;
+  assert.equal(store.exchangeTicket(expired), null);
+
+  const s2 = store.exchangeTicket(store.issueTicket().ticket);
+  const s3 = store.exchangeTicket(store.issueTicket().ticket);
+  assert.equal(store.isValidSession(s1), false);
+  assert.equal(store.isValidSession(s2), true);
+  assert.equal(store.isValidSession(s3), true);
 });

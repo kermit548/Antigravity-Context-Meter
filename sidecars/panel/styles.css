@@ -160,8 +160,15 @@ body {
 }
 
 .pill-btn.active {
-  border-color: rgba(56, 189, 248, 0.55);
-  color: var(--cm-accent);
+  background: #3b82f6;
+  border-color: #3b82f6;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.pill-btn.active:hover {
+  background: #2563eb;
+  border-color: #2563eb;
 }
 
 .icon-btn:hover {

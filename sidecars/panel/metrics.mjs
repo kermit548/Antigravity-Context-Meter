@@ -820,3 +820,53 @@ export function createTelemetryService({
 
   return { getSnapshot, getUsageDistribution, setTrackedBucketId, getTrackedBucketId };
 }
+
+export function createStandaloneTicketStore({
+  ttlMs = 30_000,
+  nowFn = () => Date.now(),
+  tokenFn = () => Math.random().toString(36).slice(2) + Date.now().toString(36),
+  maxSessions = 8,
+} = {}) {
+  const tickets = new Map();
+  const sessions = new Set();
+
+  function pruneExpired(now) {
+    for (const [key, exp] of tickets.entries()) {
+      if (exp <= now) tickets.delete(key);
+    }
+  }
+
+  function issueTicket() {
+    const now = nowFn();
+    pruneExpired(now);
+    const ticket = tokenFn();
+    tickets.set(ticket, now + ttlMs);
+    return { ticket, expiresInMs: ttlMs };
+  }
+
+  function exchangeTicket(ticket) {
+    const key = String(ticket || '').trim();
+    if (!key) return null;
+    const now = nowFn();
+    pruneExpired(now);
+    const exp = tickets.get(key);
+    if (!exp || exp <= now) {
+      tickets.delete(key);
+      return null;
+    }
+    tickets.delete(key);
+    const sessionToken = tokenFn();
+    if (sessions.size >= maxSessions) {
+      sessions.delete(sessions.values().next().value);
+    }
+    sessions.add(sessionToken);
+    return sessionToken;
+  }
+
+  function isValidSession(token) {
+    const key = String(token || '').trim();
+    return Boolean(key && sessions.has(key));
+  }
+
+  return { issueTicket, exchangeTicket, isValidSession };
+}

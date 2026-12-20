@@ -1,4 +1,4 @@
-# Antigravity 上下文與 token 用量面板（v0.4.1）
+# Antigravity 上下文與 token 用量面板（v0.4.2）
 
 **語言 / Language**：繁體中文 | [English](Readme-EN.md)
 
@@ -13,6 +13,29 @@
 | 側邊統計面板 | Windows 桌面浮動視窗 |
 | --- | --- |
 | ![Panel](./assets/screenshot-panel.png) | ![Overlay](./assets/screenshot-overlay.png) |
+
+---
+
+## 使用說明
+
+### 1. 安裝後如何啟用
+
+1. 打開 Antigravity，點左側欄的 **Plugins**。
+2. 切到右上角的 **Installed**，找到 **Context & Token Meter** 並開啟開關。
+3. 如果原本已經開著、只是剛更新版本，先關掉再重開一次，或直接重開 Antigravity，新版才會載入。
+
+### 2. 如何開啟右側面板（用搜尋的）
+
+1. 在本機對話或歡迎畫面，按 `Ctrl+Shift+B`（或點右上角的 **Toggle Side Panel**）叫出右側欄。
+2. 如果右側欄已經開著其他分頁，點上方 `+`（**New Tab**）開一個新分頁。
+3. 在 `Search or enter a URL` 搜尋框輸入 `Context Meter`，點 **Plugins** 區塊底下的 **Context Meter** 就能打開面板（下方 **Web** 區塊的 `Search Google for "Context Meter"` 不要點）。
+4. **遠端主機對話的例外狀況**：Antigravity 在遠端主機的 AGY 對話下不支援本機外掛，右側欄搜尋不到 **Context Meter**。這時改從 Windows 懸浮膠囊點選「在側邊欄開啟資訊面板」，程式會自動改開一個獨立的精簡視窗。
+
+### 3. 如何開關懸浮列（僅 Windows）
+
+1. **從面板切換**：點右側面板右上角的 **懸浮列：開**（藍底白字）或 **懸浮列：關**，就能直接顯示或隱藏桌面懸浮膠囊。
+2. **從懸浮列收起**：左鍵點一下懸浮膠囊，在下拉選單按 **隱藏懸浮列** 即可關閉；之後要叫回來，一樣從右側面板點回 **懸浮列：關** 開啟。
+3. **位置調整**：右鍵按住膠囊就能拖曳換位置。想貼回標題列原位，在下拉選單點 **恢復自動對齊** 就會還原。
 
 ---
 
@@ -45,6 +68,9 @@
   - 模型備援名稱、顯示覆寫與定價規則獨立抽離至 `sidecars/raw.js`，並於用量分佈底部追加區間總 USD 估算。
 - **新增 Gemini Helium 模型資料（v0.4.1 新增）**：
   - 於 `sidecars/raw.js` 補齊 `MODEL_PLACEHOLDER_M556`–`M559`、`M561`、`M562` 備援名稱、`M561` / `M562` Tiered 分流版顯示覆寫與 `helium` API 定價規則。
+- **修正功能錯位與跨環境點選穩定性（v0.4.2 修正）**：
+  - 右側欄改以搜尋框 `Context Meter` 開啟並排除 Google 網頁搜尋；遠端對話自動降級為 `127.0.0.1` 單次短效交換碼驗證之 Edge App Mode 獨立停靠視窗。
+  - 調升頂部 BFS 深度上限、統一 `DwmGetWindowAttribute` 基準、補齊 Per-Monitor DPI V2 與多螢幕工作區夾緊，並強化「開啟該外掛頁面」穩定度與「懸浮列：開」藍底白字樣式。
 
 ### 1.2 三層互動介面
 
@@ -60,7 +86,7 @@
 Antigravity-Context-Meter/
 ├── .gitignore
 ├── plugin.json                 # Antigravity 外掛清單
-├── CHANGELOG.md                # 版本更新歷程（v0.1.0–v0.4.1）
+├── CHANGELOG.md                # 版本更新歷程（v0.1.0–v0.4.2）
 ├── Readme.md                   # 繁體中文說明文件
 ├── Readme-EN.md                # 英文說明文件
 ├── assets/
@@ -73,7 +99,7 @@ Antigravity-Context-Meter/
         ├── sidecar.json        # Sidecar AUX_PANE 宣告
         ├── main.mjs            # Node.js 本機 HTTP 伺服器與 Windows 懸浮列管理
         ├── metrics.mjs         # 127.0.0.1 RPC 客戶端與遙測計算模組
-        ├── metrics.test.mjs    # 11 項核心單元測試
+        ├── metrics.test.mjs    # 12 項核心單元測試
         ├── index.html          # 右側輔助面板頁面
         ├── styles.css          # 面板樣式
         ├── app.js              # 前端輪詢與渲染邏輯
@@ -93,7 +119,7 @@ Antigravity-Context-Meter/
 1. 把本儲存庫複製到 "%USERPROFILE%\.gemini\config\plugins\context-meter"（macOS/Linux 為 "~/.gemini/config/plugins/context-meter"），保留 plugin.json、assets/ 與 sidecars/ 完整結構。
 2. 執行單元測試 "node --test sidecars/panel/metrics.test.mjs" 確認通過。
 3. 若為 Windows 環境，執行 "powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File sidecars/panel/overlay.ps1 -DryRun" 確認輸出 OVERLAY_DRYRUN_OK。
-4. 請勿修改 app.asar、language_server 或手動編輯 ~/.gemini/config/config.json；完成後提醒我於 Antigravity 的 Customizations 中啟用 Context & Token Meter。
+4. 請勿修改 app.asar、language_server 或手動編輯 ~/.gemini/config/config.json；完成後提醒我於 Antigravity 的 Plugins 中啟用 Context & Token Meter。
 ```
 
 ### 2.2 AI Agent 執行的標準步驟
@@ -106,8 +132,8 @@ Antigravity-Context-Meter/
   node --test sidecars/panel/metrics.test.mjs
   powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File sidecars/panel/overlay.ps1 -DryRun
   ```
-  預期輸出為 `10` 項測試全數通過，且 `-DryRun` 輸出 `OVERLAY_DRYRUN_OK`。
-- **啟用外掛**：通知使用者前往 Antigravity 的 **Customizations > Installed** 啟用 **Context & Token Meter**（若原本已啟用，需先停用再重新啟用或重開 Antigravity 以重新載入 Sidecar）。
+  預期輸出為 `12` 項測試全數通過，且 `-DryRun` 輸出 `OVERLAY_DRYRUN_OK`。
+- **啟用外掛**：通知使用者前往 Antigravity 的 **Plugins > Installed** 啟用 **Context & Token Meter**（若原本已啟用，需先停用再重新啟用或重開 Antigravity 以重新載入 Sidecar）。
 
 ---
 

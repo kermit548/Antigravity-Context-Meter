@@ -1,9 +1,11 @@
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Response, SidecarApp } from 'sidecar_sdk';
-import { createTelemetryService } from './metrics.mjs';
+import { createStandaloneTicketStore, createTelemetryService } from './metrics.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SETTINGS_PATH = join(__dirname, 'settings.json');
@@ -64,7 +66,190 @@ const app = new SidecarApp();
 const telemetryService = createTelemetryService({
   initialTrackedBucketId: currentSettings.trackedBucketId,
 });
+const standaloneTickets = createStandaloneTicketStore({
+  ttlMs: 30_000,
+  tokenFn: () => randomBytes(24).toString('base64url'),
+});
 let listenPort = Number(process.env.ANTIGRAVITY_SIDECAR_WEB_PORT || 0);
+let standaloneServer = null;
+let standalonePort = 0;
+
+function isLoopbackRemote(addr) {
+  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > 65536) {
+        reject(new Error('Payload too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      const text = Buffer.concat(chunks).toString('utf-8').trim();
+      if (!text) return resolve({});
+      try {
+        resolve(JSON.parse(text));
+      } catch {
+        resolve({});
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function sendJson(res, status, body) {
+  const payload = JSON.stringify(body ?? {});
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    ...NO_STORE,
+  });
+  res.end(payload);
+}
+
+const apiHandlers = {
+  '/api/snapshot': async (data) =>
+    telemetryService.getSnapshot({
+      cascadeId: data?.cascadeId || '',
+      windowTitle: data?.windowTitle || '',
+      source: data?.source || '',
+      forceQuota: false,
+    }),
+  '/api/refresh-quota': async (data) =>
+    telemetryService.getSnapshot({
+      cascadeId: data?.cascadeId || '',
+      windowTitle: data?.windowTitle || '',
+      source: data?.source || '',
+      forceQuota: true,
+    }),
+  '/api/usage-distribution': async (data) =>
+    telemetryService.getUsageDistribution({
+      window: data?.window || '24h',
+      force: Boolean(data?.force),
+    }),
+  '/api/tracked-quota': async (data) => {
+    const trackedBucketId = telemetryService.setTrackedBucketId(data?.bucketId || '');
+    saveSettings({ trackedBucketId });
+    return { trackedBucketId };
+  },
+  '/api/overlay-position': async (data) => {
+    const action = String(data?.action || 'get');
+    if (action === 'reset') {
+      saveSettings({ overlayPosition: { ...DEFAULT_OVERLAY_POSITION } });
+      return currentSettings.overlayPosition;
+    }
+    if (action === 'set') {
+      saveSettings({
+        overlayPosition: {
+          mode: data?.mode === 'manual' ? 'manual' : 'auto',
+          rightMargin: data?.rightMargin ?? currentSettings.overlayPosition.rightMargin,
+          topOffset: data?.topOffset ?? currentSettings.overlayPosition.topOffset,
+        },
+      });
+      return currentSettings.overlayPosition;
+    }
+    return currentSettings.overlayPosition;
+  },
+  '/api/overlay': async (data) => {
+    const action = String(data?.action || 'status');
+    if (action === 'start') return overlayManager.start();
+    if (action === 'stop') return overlayManager.stop();
+    if (action === 'toggle') {
+      return overlayManager.status().running ? overlayManager.stop() : overlayManager.start();
+    }
+    return overlayManager.status();
+  },
+};
+
+function ensureStandaloneServer() {
+  if (standaloneServer && standalonePort) {
+    return Promise.resolve(standalonePort);
+  }
+  return new Promise((resolve, reject) => {
+    const srv = createServer(async (req, res) => {
+      if (!isLoopbackRemote(req.socket.remoteAddress || '')) {
+        res.writeHead(403);
+        res.end('Forbidden');
+        return;
+      }
+      const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
+      const pathname = reqUrl.pathname;
+
+      if (req.method === 'GET') {
+        if (pathname === '/') {
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', ...NO_STORE });
+          res.end(readAsset('index.html'));
+          return;
+        }
+        if (pathname === '/styles.css') {
+          res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8', ...NO_STORE });
+          res.end(readAsset('styles.css'));
+          return;
+        }
+        if (pathname === '/app.js') {
+          res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8', ...NO_STORE });
+          res.end(readAsset('app.js'));
+          return;
+        }
+        if (pathname === '/preload.js') {
+          res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8', ...NO_STORE });
+          res.end('');
+          return;
+        }
+        res.writeHead(404);
+        res.end('Not found');
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/standalone-exchange') {
+        try {
+          const data = await readJsonBody(req);
+          const sessionToken = standaloneTickets.exchangeTicket(data?.ticket);
+          if (!sessionToken) {
+            sendJson(res, 401, { error: 'Invalid or expired ticket' });
+            return;
+          }
+          sendJson(res, 200, { sessionToken });
+        } catch (err) {
+          sendJson(res, 400, { error: String(err?.message || err) });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && Object.prototype.hasOwnProperty.call(apiHandlers, pathname)) {
+        const token = req.headers['x-standalone-token'];
+        if (!standaloneTickets.isValidSession(Array.isArray(token) ? token[0] : token)) {
+          sendJson(res, 401, { error: 'Unauthorized' });
+          return;
+        }
+        try {
+          const data = await readJsonBody(req);
+          const result = await apiHandlers[pathname](data);
+          sendJson(res, 200, result);
+        } catch (err) {
+          sendJson(res, 500, { error: String(err?.message || err) });
+        }
+        return;
+      }
+
+      res.writeHead(404);
+      res.end('Not found');
+    });
+    srv.on('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      standaloneServer = srv;
+      standalonePort = addr && typeof addr === 'object' ? addr.port : 0;
+      resolve(standalonePort);
+    });
+  });
+}
 
 function createOverlayManager() {
   const supported = process.platform === 'win32';
@@ -117,7 +302,18 @@ function createOverlayManager() {
 
 const overlayManager = createOverlayManager();
 for (const sig of ['exit', 'SIGINT', 'SIGTERM']) {
-  process.on(sig, () => overlayManager.stop());
+  process.on(sig, () => {
+    overlayManager.stop();
+    if (standaloneServer) {
+      try {
+        standaloneServer.close();
+      } catch {
+        // ignore close failure
+      }
+      standaloneServer = null;
+      standalonePort = 0;
+    }
+  });
 }
 
 app.page('/', () => new Response(readAsset('index.html'), {
@@ -135,65 +331,19 @@ app.page('/app.js', () => new Response(readAsset('app.js'), {
   headers: NO_STORE,
 }));
 
-app.api('/api/snapshot', async (data) => {
-  return telemetryService.getSnapshot({
-    cascadeId: data?.cascadeId || '',
-    windowTitle: data?.windowTitle || '',
-    source: data?.source || '',
-    forceQuota: false,
-  });
+app.api('/api/standalone-ticket', async () => {
+  const port = await ensureStandaloneServer();
+  const { ticket, expiresInMs } = standaloneTickets.issueTicket();
+  return {
+    url: `http://127.0.0.1:${port}/?ticket=${encodeURIComponent(ticket)}`,
+    port,
+    expiresInMs,
+  };
 });
 
-app.api('/api/refresh-quota', async (data) => {
-  return telemetryService.getSnapshot({
-    cascadeId: data?.cascadeId || '',
-    windowTitle: data?.windowTitle || '',
-    source: data?.source || '',
-    forceQuota: true,
-  });
-});
-
-app.api('/api/usage-distribution', async (data) => {
-  return telemetryService.getUsageDistribution({
-    window: data?.window || '24h',
-    force: Boolean(data?.force),
-  });
-});
-
-app.api('/api/tracked-quota', async (data) => {
-  const trackedBucketId = telemetryService.setTrackedBucketId(data?.bucketId || '');
-  saveSettings({ trackedBucketId });
-  return { trackedBucketId };
-});
-
-app.api('/api/overlay-position', async (data) => {
-  const action = String(data?.action || 'get');
-  if (action === 'reset') {
-    saveSettings({ overlayPosition: { ...DEFAULT_OVERLAY_POSITION } });
-    return currentSettings.overlayPosition;
-  }
-  if (action === 'set') {
-    saveSettings({
-      overlayPosition: {
-        mode: data?.mode === 'manual' ? 'manual' : 'auto',
-        rightMargin: data?.rightMargin ?? currentSettings.overlayPosition.rightMargin,
-        topOffset: data?.topOffset ?? currentSettings.overlayPosition.topOffset,
-      },
-    });
-    return currentSettings.overlayPosition;
-  }
-  return currentSettings.overlayPosition;
-});
-
-app.api('/api/overlay', async (data) => {
-  const action = String(data?.action || 'status');
-  if (action === 'start') return overlayManager.start();
-  if (action === 'stop') return overlayManager.stop();
-  if (action === 'toggle') {
-    return overlayManager.status().running ? overlayManager.stop() : overlayManager.start();
-  }
-  return overlayManager.status();
-});
+for (const [route, handler] of Object.entries(apiHandlers)) {
+  app.api(route, handler);
+}
 
 const server = await app.run();
 listenPort = server?.address?.()?.port || listenPort;

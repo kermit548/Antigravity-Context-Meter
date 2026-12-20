@@ -4,6 +4,22 @@ All notable changes to **Antigravity Context & Token Meter** are documented in t
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.2] - 2026-12-20
+
+### Fixed
+
+- **修正功能錯位，導致點選失敗的問題（`sidecars/panel/overlay.ps1`、`main.mjs`、`app.js`、`metrics.mjs`）**：
+  - 改版側邊欄開啟流程：優先切換既有 `Context Meter` 分頁，其次透過 `New Tab`／`Toggle Side Panel`（`Ctrl+Shift+B`）開啟搜尋框並輸入 `Context Meter`（排除 `Search Google`），相容 `Software Engineering` 與 `Knowledge Work` 兩種 Layout 之本機對話與歡迎畫面。
+  - 新增遠端對話自動降級：偵測到 `Search tabs, files and more` 或無法於右側欄命中外掛時，自動收合由腳本開啟之側邊欄，並經由 `127.0.0.1` 單次短效交換碼（`createStandaloneTicketStore`、`/api/standalone-ticket`、`/api/standalone-exchange`）啟動獨立 `--user-data-dir` 之 Edge App Mode 停靠視窗。
+  - 修復浮動列頂部遮擋按鈕：調升頂部 BFS 深度上限（`12` → `24`）與節點上限（`220` → `500`），統一 `DwmGetWindowAttribute` 基準並加入冷啟動防呆，避免 `More actions` / `Toggle Overview Panel` 遭覆蓋。
+  - 強化「開啟該外掛頁面」導覽穩定性（解決停在 `Marketplace` 誤點）：限定左側導覽列 `Plugins`、優先以 UIA Pattern 觸發、退回滑鼠點擊前驗證 `120 ms` 內位移 `<= 3 DIP`、確認 `Installed` 選取狀態，並支援以 `Search plugins...` 篩選卡片。
+  - 補齊 4K / 2K 高 DPI、多螢幕混合 DPI 與非最大化視窗適配：啟用 Per-Monitor DPI V2、改用 `GetDpiForWindow` 與 `rcWork` 夾緊（含副螢幕負座標與外側停靠計算）。
+
+### Changed
+
+- **強化「懸浮列：開」按鈕視覺對比（`sidecars/panel/styles.css`）**：將 `.pill-btn.active` 改為與 `.range-tab.active` 一致之藍底白字（`#3b82f6` / `#ffffff`），並補上 hover 狀態樣式（`#2563eb`）。
+- **更新中／英文說明文件（`Readme.md`、`Readme-EN.md`）**：新增「使用說明／Usage Guide」章節，將文中 `Customizations` 全面同步為 `Plugins`，並更新測試數量至 `12` 項。
+
 ## [0.4.1] - 2026-12-19
 
 ### Added
@@ -65,7 +81,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - 提供上下文視窗使用率與燈號（`< 80k` / `80k–140k` / `>= 140k`）、最新及加權平均輸出速度（`TPS` / `TTFT`）、快取命中率、近期 12 筆請求明細、60 秒配額快取及自動對話追隨。
 - **雙介面與測試驗證**：提供原生右側輔助面板與 Windows WPF 桌面懸浮膠囊／下拉選單（`overlay.ps1`），並附帶 `metrics.test.mjs` 單元測試與 `overlay.ps1 -DryRun` 驗證腳本。
 
-[0.4.1]: https://github.com/kermit548/Antigravity-Context-Meter/compare/v0.4.0...HEAD
+[0.4.2]: https://github.com/kermit548/Antigravity-Context-Meter/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/kermit548/Antigravity-Context-Meter/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/kermit548/Antigravity-Context-Meter/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/kermit548/Antigravity-Context-Meter/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/kermit548/Antigravity-Context-Meter/releases/tag/v0.2.0

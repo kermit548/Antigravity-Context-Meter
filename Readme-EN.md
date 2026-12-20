@@ -1,4 +1,4 @@
-# Antigravity Context & Token Meter (v0.4.1)
+# Antigravity Context & Token Meter (v0.4.2)
 
 **Language / 語言**：[繁體中文](Readme.md) | English
 
@@ -11,6 +11,29 @@ An official Google Antigravity Sidecar UI plugin (`context-meter`) that monitors
 | Side Statistics Panel | Windows Desktop Floating Overlay |
 | --- | --- |
 | ![Panel](./assets/screenshot-panel.png) | ![Overlay](./assets/screenshot-overlay.png) |
+
+---
+
+## Usage Guide
+
+### 1. How to Enable After Installing
+
+1. Open Antigravity and click **Plugins** in the left sidebar.
+2. Switch to **Installed** in the top-right corner, find **Context & Token Meter**, and toggle it on.
+3. If it was already enabled and you just updated it, toggle it off and back on, or restart Antigravity so the new version loads.
+
+### 2. How to Open the Side Panel (via Search)
+
+1. In a local conversation or the welcome screen, press `Ctrl+Shift+B` (or click **Toggle Side Panel** in the top-right corner) to open the right sidebar.
+2. If another tab is already open in the sidebar, click `+` (**New Tab**) at the top to open a new tab.
+3. Type `Context Meter` into the `Search or enter a URL` box, then click **Context Meter** under the **Plugins** section (avoid clicking `Search Google for "Context Meter"` under **Web**).
+4. **Remote Host Conversations**: Antigravity does not support local plugins inside remote host AGY conversations, so **Context Meter** will not appear in the sidebar search. Instead, click **Open Side Panel** (`在側邊欄開啟資訊面板`) from the Windows floating capsule menu, and it will automatically open a standalone compact window.
+
+### 3. How to Toggle the Floating Bar (Windows Only)
+
+1. **From the side panel**: Click **懸浮列：開** (blue button with white text) or **懸浮列：關** in the top-right corner of the panel to show or hide the desktop capsule.
+2. **From the capsule menu**: Left-click the floating capsule and select **隱藏懸浮列** to hide it. To bring it back, turn **懸浮列：關** back on from the side panel.
+3. **Adjusting position**: Hold right-click on the capsule to drag it anywhere. To snap it back to the titlebar, select **恢復自動對齊** from the dropdown menu.
 
 ---
 
@@ -43,6 +66,9 @@ An official Google Antigravity Sidecar UI plugin (`context-meter`) that monitors
   - Extracted model fallback names, display overrides, and API pricing rules into `sidecars/raw.js`, plus total estimated USD in the distribution footer.
 - **Added Gemini Helium Model Data (New in v0.4.1)**:
   - Added fallback names for `MODEL_PLACEHOLDER_M556`–`M559`, `M561`, and `M562`, tiered display overrides for `M561` / `M562`, and the `helium` API pricing rule in `sidecars/raw.js`.
+- **Fixed UI Misalignment & Click Reliability (Fixed in v0.4.2)**:
+  - Switched side-panel opening to sidebar search for `Context Meter` (excluding web search results), with automatic fallback to a standalone Edge App Mode docked window authenticated via single-use `127.0.0.1` tickets in remote host conversations.
+  - Raised top-bar BFS traversal limits, unified `DwmGetWindowAttribute` bounds, added Per-Monitor DPI V2 and multi-monitor work-area clamping, stabilized `Open Plugin Page` navigation, and updated `懸浮列：開` to high-contrast blue/white styling.
 
 ### 1.2 Three-Tier User Interface
 
@@ -58,7 +84,7 @@ An official Google Antigravity Sidecar UI plugin (`context-meter`) that monitors
 Antigravity-Context-Meter/
 ├── .gitignore
 ├── plugin.json                 # Antigravity plugin manifest
-├── CHANGELOG.md                # Version history (v0.1.0–v0.4.1)
+├── CHANGELOG.md                # Version history (v0.1.0–v0.4.2)
 ├── Readme.md                   # Traditional Chinese documentation
 ├── Readme-EN.md                # English documentation
 ├── assets/
@@ -71,7 +97,7 @@ Antigravity-Context-Meter/
         ├── sidecar.json        # Sidecar AUX_PANE configuration
         ├── main.mjs            # Local Node.js HTTP server & Windows overlay launcher
         ├── metrics.mjs         # 127.0.0.1 RPC client & telemetry analyzer
-        ├── metrics.test.mjs    # 11 core unit tests
+        ├── metrics.test.mjs    # 12 core unit tests
         ├── index.html          # Side panel HTML
         ├── styles.css          # Side panel styles
         ├── app.js              # Frontend polling & rendering logic
@@ -91,7 +117,7 @@ Please install this repository (https://github.com/kermit548/Antigravity-Context
 1. Copy this repository into "%USERPROFILE%\.gemini\config\plugins\context-meter" (or "~/.gemini/config/plugins/context-meter" on macOS/Linux), keeping plugin.json, assets/, and sidecars/ intact.
 2. Run the unit tests with "node --test sidecars/panel/metrics.test.mjs" and verify all tests pass.
 3. On Windows, run "powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File sidecars/panel/overlay.ps1 -DryRun" and verify it prints OVERLAY_DRYRUN_OK.
-4. Do not modify app.asar, language_server, or manually edit ~/.gemini/config/config.json; once finished, remind me to enable Context & Token Meter under Antigravity Customizations.
+4. Do not modify app.asar, language_server, or manually edit ~/.gemini/config/config.json; once finished, remind me to enable Context & Token Meter under Antigravity Plugins.
 ```
 
 ### 2.2 Standard Steps for the AI Agent
@@ -104,8 +130,8 @@ Please install this repository (https://github.com/kermit548/Antigravity-Context
   node --test sidecars/panel/metrics.test.mjs
   powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File sidecars/panel/overlay.ps1 -DryRun
   ```
-  Expected result: all `10` unit tests pass, and `-DryRun` outputs `OVERLAY_DRYRUN_OK`.
-- **Enable the Plugin**: Instruct the user to enable **Context & Token Meter** in Antigravity under **Customizations > Installed** (if already enabled, toggle it off and back on, or restart Antigravity, to reload the sidecar process).
+  Expected result: all `12` unit tests pass, and `-DryRun` outputs `OVERLAY_DRYRUN_OK`.
+- **Enable the Plugin**: Instruct the user to enable **Context & Token Meter** in Antigravity under **Plugins > Installed** (if already enabled, toggle it off and back on, or restart Antigravity, to reload the sidecar process).
 
 ---
 

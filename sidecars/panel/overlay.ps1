@@ -109,6 +109,126 @@ public static class CmWin32 {
         return (int)pid;
     }
 
+    [DllImport("user32.dll")]
+    public static extern bool SetProcessDpiAwarenessContext(IntPtr dpiContext);
+
+    [DllImport("user32.dll")]
+    public static extern uint GetDpiForWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
+    public struct MONITORINFO {
+        public int cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct INPUT {
+        public uint type;
+        public INPUTUNION u;
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    private struct INPUTUNION {
+        [FieldOffset(0)] public KEYBDINPUT ki;
+        [FieldOffset(0)] public MOUSEINPUT mi;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KEYBDINPUT {
+        public ushort wVk;
+        public ushort wScan;
+        public uint dwFlags;
+        public uint time;
+        public UIntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MOUSEINPUT {
+        public int dx;
+        public int dy;
+        public uint mouseData;
+        public uint dwFlags;
+        public uint time;
+        public UIntPtr dwExtraInfo;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
+    public static void EnablePerMonitorDpiV2() {
+        try {
+            SetProcessDpiAwarenessContext(new IntPtr(-4));
+        } catch { }
+    }
+
+    public static int GetWindowDpi(IntPtr hwnd) {
+        if (hwnd == IntPtr.Zero) return 96;
+        try {
+            uint dpi = GetDpiForWindow(hwnd);
+            if (dpi >= 72 && dpi <= 480) return (int)dpi;
+        } catch { }
+        return 96;
+    }
+
+    public static bool GetWorkArea(IntPtr hwnd, out RECT workRect) {
+        workRect = new RECT();
+        if (hwnd == IntPtr.Zero) return false;
+        try {
+            IntPtr mon = MonitorFromWindow(hwnd, 2);
+            if (mon == IntPtr.Zero) return false;
+            MONITORINFO info = new MONITORINFO();
+            info.cbSize = Marshal.SizeOf(typeof(MONITORINFO));
+            if (GetMonitorInfo(mon, ref info)) {
+                workRect = info.rcWork;
+                return true;
+            }
+        } catch { }
+        return false;
+    }
+
+    public static void SendUnicodeText(string text) {
+        if (string.IsNullOrEmpty(text)) return;
+        const uint INPUT_KEYBOARD = 1;
+        const uint KEYEVENTF_UNICODE = 0x0004;
+        const uint KEYEVENTF_KEYUP = 0x0002;
+        INPUT[] inputs = new INPUT[text.Length * 2];
+        for (int i = 0; i < text.Length; i++) {
+            inputs[i * 2].type = INPUT_KEYBOARD;
+            inputs[i * 2].u.ki.wScan = text[i];
+            inputs[i * 2].u.ki.dwFlags = KEYEVENTF_UNICODE;
+            inputs[i * 2 + 1].type = INPUT_KEYBOARD;
+            inputs[i * 2 + 1].u.ki.wScan = text[i];
+            inputs[i * 2 + 1].u.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
+        }
+        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT)));
+    }
+
+    public static void SendSelectAllDelete() {
+        const byte VK_CONTROL = 0x11;
+        const byte VK_A = 0x41;
+        const byte VK_BACK = 0x08;
+        const uint KEYEVENTF_KEYUP = 0x0002;
+        keybd_event(VK_CONTROL, 0, 0, UIntPtr.Zero);
+        keybd_event(VK_A, 0, 0, UIntPtr.Zero);
+        keybd_event(VK_A, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+        keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+        keybd_event(VK_BACK, 0, 0, UIntPtr.Zero);
+        keybd_event(VK_BACK, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+    }
+
     public static void SendCtrlShiftB() {
         const byte VK_CONTROL = 0x11;
         const byte VK_SHIFT = 0x10;
@@ -166,6 +286,8 @@ if (-not ([System.Management.Automation.PSTypeName]'CmWin32').Type) {
     Add-Type -TypeDefinition $win32Code -Language CSharp
 }
 
+[CmWin32]::EnablePerMonitorDpiV2()
+
 $labels = ConvertFrom-Json @'
 {
   "quota": "\u6a21\u578b\u984d\u5ea6",
@@ -208,6 +330,89 @@ function Format-CompactTokens {
     return ([Math]::Round($Num)).ToString()
 }
 
+$LEFT_NAV_BUTTON_NAMES = @('Application Menu', 'Toggle Sidebar', 'Go Back', 'Go Forward', 'Search Conversations')
+$WINDOW_CTRL_BUTTON_NAMES = @('Minimize', 'Restore', 'Maximize', 'Close')
+
+function Get-WindowScaleFromDpi {
+    param([IntPtr]$Hwnd)
+    $dpi = [CmWin32]::GetWindowDpi($Hwnd)
+    if ($dpi -le 0) { $dpi = 96 }
+    return (96.0 / [double]$dpi)
+}
+
+function Get-WorkAreaForWindow {
+    param(
+        [IntPtr]$Hwnd,
+        [double]$ScaleX = 1.0
+    )
+    $wr = New-Object CmWin32+RECT
+    if ([CmWin32]::GetWorkArea($Hwnd, [ref]$wr)) {
+        return @{
+            LeftPx = [double]$wr.Left
+            TopPx = [double]$wr.Top
+            RightPx = [double]$wr.Right
+            BottomPx = [double]$wr.Bottom
+            LeftDip = [double]$wr.Left * $ScaleX
+            TopDip = [double]$wr.Top * $ScaleX
+            RightDip = [double]$wr.Right * $ScaleX
+            BottomDip = [double]$wr.Bottom * $ScaleX
+        }
+    }
+    $sw = [System.Windows.SystemParameters]::WorkArea
+    return @{
+        LeftPx = [double]($sw.Left / $ScaleX)
+        TopPx = [double]($sw.Top / $ScaleX)
+        RightPx = [double]($sw.Right / $ScaleX)
+        BottomPx = [double]($sw.Bottom / $ScaleX)
+        LeftDip = [double]$sw.Left
+        TopDip = [double]$sw.Top
+        RightDip = [double]$sw.Right
+        BottomDip = [double]$sw.Bottom
+    }
+}
+
+function Compute-StandaloneDockRect {
+    param(
+        [hashtable]$AgBoundsPx,
+        [hashtable]$WorkAreaPx,
+        [double]$ScaleX = 1.0,
+        [double]$PreferredWidthDip = 420.0
+    )
+    $workLeftPx = [double]$WorkAreaPx.LeftPx
+    $workTopPx = [double]$WorkAreaPx.TopPx
+    $workRightPx = [double]$WorkAreaPx.RightPx
+    $workBottomPx = [double]$WorkAreaPx.BottomPx
+    $workWidthPx = [Math]::Max(320.0, $workRightPx - $workLeftPx)
+    $workHeightPx = [Math]::Max(360.0, $workBottomPx - $workTopPx)
+
+    $widthPx = [Math]::Min([Math]::Round($PreferredWidthDip / $ScaleX), $workWidthPx)
+    $agRightPx = [double]$AgBoundsPx.Left + [double]$AgBoundsPx.Width
+    $agTopPx = [double]$AgBoundsPx.Top
+    $agHeightPx = [double]$AgBoundsPx.Height
+
+    $heightPx = [Math]::Min([Math]::Max($agHeightPx, [Math]::Round(520.0 / $ScaleX)), $workHeightPx)
+    $topPx = [Math]::Max($workTopPx, [Math]::Min($agTopPx, $workBottomPx - $heightPx))
+
+    $rightSpaceDip = ($workRightPx - $agRightPx) * $ScaleX
+    if ($rightSpaceDip -ge $PreferredWidthDip) {
+        $leftPx = $agRightPx
+    } else {
+        $leftPx = $agRightPx - $widthPx
+    }
+    $leftPx = [Math]::Max($workLeftPx, [Math]::Min($leftPx, $workRightPx - $widthPx))
+
+    return @{
+        LeftPx = [int][Math]::Round($leftPx)
+        TopPx = [int][Math]::Round($topPx)
+        WidthPx = [int][Math]::Round($widthPx)
+        HeightPx = [int][Math]::Round($heightPx)
+        LeftDip = [int][Math]::Round($leftPx * $ScaleX)
+        TopDip = [int][Math]::Round($topPx * $ScaleX)
+        WidthDip = [int][Math]::Round($widthPx * $ScaleX)
+        HeightDip = [int][Math]::Round($heightPx * $ScaleX)
+    }
+}
+
 function Resolve-TopBarAnchorLeftPx {
     param(
         [object[]]$Buttons,
@@ -228,12 +433,27 @@ function Resolve-TopBarAnchorLeftPx {
     }
     if ($deduped.Count -eq 0) { return $null }
 
+    $filtered = New-Object System.Collections.ArrayList
+    foreach ($b in $deduped) {
+        $name = if ($b.ContainsKey('Name') -and $b.Name) { ([string]$b.Name).Trim() } else { '' }
+        if ($name -and ($LEFT_NAV_BUTTON_NAMES -icontains $name)) {
+            continue
+        }
+        $startDipFromLeft = ([double]$b.Left - [double]$Bounds.Left) * $ScaleX
+        $endDipFromLeft = ([double]$b.Right - [double]$Bounds.Left) * $ScaleX
+        if (-not $name -and ($startDipFromLeft -lt 180.0 -or $endDipFromLeft -lt 250.0)) {
+            continue
+        }
+        [void]$filtered.Add($b)
+    }
+    if ($filtered.Count -eq 0) { return $null }
+
     $groups = New-Object System.Collections.ArrayList
     $curGroup = New-Object System.Collections.ArrayList
-    [void]$curGroup.Add($deduped[0])
-    for ($i = 1; $i -lt $deduped.Count; $i++) {
-        $prev = $deduped[$i - 1]
-        $cur = $deduped[$i]
+    [void]$curGroup.Add($filtered[0])
+    for ($i = 1; $i -lt $filtered.Count; $i++) {
+        $prev = $filtered[$i - 1]
+        $cur = $filtered[$i]
         $gapDip = ([double]$cur.Left - [double]$prev.Right) * $ScaleX
         if ($gapDip -gt 28.0) {
             [void]$groups.Add(@($curGroup.ToArray()))
@@ -247,24 +467,35 @@ function Resolve-TopBarAnchorLeftPx {
     foreach ($g in $groups) {
         $startDipFromLeft = ([double]$g[0].Left - [double]$Bounds.Left) * $ScaleX
         $endDipFromLeft = ([double]$g[$g.Count - 1].Right - [double]$Bounds.Left) * $ScaleX
-        # Exclude the left-edge navigation group anchored near the window left edge
-        if ($startDipFromLeft -lt 180.0 -or $endDipFromLeft -lt 250.0) {
+        if ($startDipFromLeft -lt 120.0 -and $endDipFromLeft -lt 220.0) {
             continue
         }
         [void]$rightGroups.Add($g)
     }
 
+    if ($rightGroups.Count -eq 0) { return $null }
+
     if ($rightGroups.Count -ge 2) {
-        # Sidebar open: last group is window/pane controls, second-to-last is main conversation top-right options (red-box button)
         $targetGroup = $rightGroups[$rightGroups.Count - 2]
         return [double]$targetGroup[0].Left
     }
-    if ($rightGroups.Count -eq 1) {
-        # Sidebar closed (or single right cluster): align left of its leftmost icon button
-        $onlyGroup = $rightGroups[0]
-        return [double]$onlyGroup[0].Left
+
+    $onlyGroup = $rightGroups[0]
+    $hasNamedInfo = $false
+    $hasNonWinCtrl = $false
+    foreach ($b in $onlyGroup) {
+        $name = if ($b.ContainsKey('Name') -and $b.Name) { ([string]$b.Name).Trim() } else { '' }
+        if ($name) {
+            $hasNamedInfo = $true
+            if ($WINDOW_CTRL_BUTTON_NAMES -inotcontains $name) {
+                $hasNonWinCtrl = $true
+            }
+        }
     }
-    return $null
+    if ($hasNamedInfo -and -not $hasNonWinCtrl) {
+        return $null
+    }
+    return [double]$onlyGroup[0].Left
 }
 
 $capsuleXaml = @'
@@ -456,6 +687,33 @@ if ($DryRun) {
     $btnsLeftOnly = @(@{ Left = 16; Right = 48; Top = 8; Bottom = 36; Width = 32; Height = 28 })
     $anchorNone = Resolve-TopBarAnchorLeftPx -Buttons $btnsLeftOnly -Bounds $mockBounds -ScaleX 1.0
     if ($null -ne $anchorNone) { throw "DryRun Resolve-TopBarAnchorLeftPx left-only expected null, got $anchorNone" }
+    # Case 4: cold start with only window controls -> null guard
+    $btnsWinOnly = @(
+        @{ Name = 'Minimize'; Left = 1180; Right = 1208; Top = 8; Bottom = 36; Width = 28; Height = 28 },
+        @{ Name = 'Restore'; Left = 1212; Right = 1240; Top = 8; Bottom = 36; Width = 28; Height = 28 },
+        @{ Name = 'Close'; Left = 1244; Right = 1272; Top = 0; Bottom = 36; Width = 28; Height = 36 }
+    )
+    $anchorWinOnly = Resolve-TopBarAnchorLeftPx -Buttons $btnsWinOnly -Bounds $mockBounds -ScaleX 1.0
+    if ($null -ne $anchorWinOnly) { throw "DryRun Resolve-TopBarAnchorLeftPx win-only expected null, got $anchorWinOnly" }
+    # Case 5: simplified Knowledge Work / Welcome layout with Toggle Side Panel -> align left of Toggle Side Panel
+    $btnsSimple = @(
+        @{ Name = 'Toggle Sidebar'; Left = 58; Right = 86; Top = 8; Bottom = 36; Width = 28; Height = 28 },
+        @{ Name = 'Toggle Side Panel'; Left = 1148; Right = 1176; Top = 8; Bottom = 36; Width = 28; Height = 28 },
+        @{ Name = 'Minimize'; Left = 1180; Right = 1208; Top = 8; Bottom = 36; Width = 28; Height = 28 },
+        @{ Name = 'Close'; Left = 1244; Right = 1272; Top = 0; Bottom = 36; Width = 28; Height = 36 }
+    )
+    $anchorSimple = Resolve-TopBarAnchorLeftPx -Buttons $btnsSimple -Bounds $mockBounds -ScaleX 1.0
+    if ($anchorSimple -ne 1148.0) { throw "DryRun Resolve-TopBarAnchorLeftPx simple expected 1148, got $anchorSimple" }
+    # Case 6: standalone dock rect (non-maximized with room on right vs maximized)
+    $dockOutside = Compute-StandaloneDockRect -AgBoundsPx @{ Left = 100; Top = 50; Width = 900; Height = 800 } -WorkAreaPx @{ LeftPx = 0; TopPx = 0; RightPx = 1920; BottomPx = 1040 } -ScaleX 1.0 -PreferredWidthDip 420
+    if ($dockOutside.LeftPx -ne 1000 -or $dockOutside.WidthPx -ne 420) { throw "DryRun Compute-StandaloneDockRect outside failed: $($dockOutside.LeftPx),$($dockOutside.WidthPx)" }
+    $dockInside = Compute-StandaloneDockRect -AgBoundsPx @{ Left = 0; Top = 0; Width = 1920; Height = 1040 } -WorkAreaPx @{ LeftPx = 0; TopPx = 0; RightPx = 1920; BottomPx = 1040 } -ScaleX 0.5 -PreferredWidthDip 420
+    if ($dockInside.WidthPx -ne 840 -or $dockInside.LeftPx -ne 1080) { throw "DryRun Compute-StandaloneDockRect inside 200% DPI failed: $($dockInside.LeftPx),$($dockInside.WidthPx)" }
+    foreach ($m in @('EnablePerMonitorDpiV2', 'GetWindowDpi', 'GetWorkArea', 'SetWindowPos', 'SendUnicodeText', 'SendSelectAllDelete')) {
+        if (-not $cmType.GetMethod($m)) {
+            throw "DryRun CmWin32 method missing: $m"
+        }
+    }
     Write-Output "OVERLAY_DRYRUN_OK"
     exit 0
 }
@@ -507,6 +765,7 @@ $state = @{
     lastHoverClick = [DateTime]::MinValue
     openTimer = $null
     openSeq = $null
+    standaloneProc = $null
     shuttingDown = $false
 }
 
@@ -576,11 +835,16 @@ function Request-Snapshot {
 }
 
 function Update-MenuPosition {
+    $menuW = if ($menuWin.ActualWidth -gt 100) { $menuWin.ActualWidth } else { 268.0 }
+    $scaleX = Get-WindowScaleFromDpi -Hwnd $state.lastAgHwnd
+    $wa = Get-WorkAreaForWindow -Hwnd $state.lastAgHwnd -ScaleX $scaleX
     $desiredLeft = $capsuleWin.Left
-    if ($state.lastAgRightDip -gt 0) {
-        $desiredLeft = [Math]::Min($capsuleWin.Left, $state.lastAgRightDip - 268.0)
+    if ($state.lastAgRightDip -gt $wa.LeftDip) {
+        $desiredLeft = [Math]::Min($capsuleWin.Left, $state.lastAgRightDip - $menuW)
     }
-    $menuWin.Left = [Math]::Max(8.0, $desiredLeft)
+    $minLeft = $wa.LeftDip + 8.0
+    $maxLeft = [Math]::Max($minLeft, $wa.RightDip - $menuW - 8.0)
+    $menuWin.Left = [Math]::Max($minLeft, [Math]::Min($maxLeft, $desiredLeft))
     $menuWin.Top = $capsuleWin.Top + $capsuleWin.ActualHeight + 2
 }
 
@@ -775,25 +1039,38 @@ function Get-ValidElementRect {
 
 function Get-AgWindowBounds {
     param([IntPtr]$Hwnd)
+    $rect = New-Object CmWin32+RECT
+    if ([CmWin32]::GetRect($Hwnd, [ref]$rect)) {
+        $w = $rect.Right - $rect.Left
+        $h = $rect.Bottom - $rect.Top
+        if ($w -gt 0 -and $h -gt 0) {
+            return @{
+                Left = [double]$rect.Left
+                Top = [double]$rect.Top
+                Width = [double]$w
+                Height = [double]$h
+                Right = [double]$rect.Right
+                Bottom = [double]$rect.Bottom
+            }
+        }
+    }
     try {
         $agEl = [System.Windows.Automation.AutomationElement]::FromHandle($Hwnd)
         if ($agEl) {
             $r = $agEl.Current.BoundingRectangle
             if (-not $r.IsEmpty -and $r.Width -gt 0 -and $r.Height -gt 0) {
-                return @{ Left = [double]$r.Left; Top = [double]$r.Top; Width = [double]$r.Width; Height = [double]$r.Height }
+                return @{
+                    Left = [double]$r.Left
+                    Top = [double]$r.Top
+                    Width = [double]$r.Width
+                    Height = [double]$r.Height
+                    Right = [double]$r.Left + [double]$r.Width
+                    Bottom = [double]$r.Top + [double]$r.Height
+                }
             }
         }
     } catch { }
-    $rect = New-Object CmWin32+RECT
-    if ([CmWin32]::GetRect($Hwnd, [ref]$rect)) {
-        return @{
-            Left = [double]$rect.Left
-            Top = [double]$rect.Top
-            Width = [double]($rect.Right - $rect.Left)
-            Height = [double]($rect.Bottom - $rect.Top)
-        }
-    }
-    return @{ Left = 0.0; Top = 0.0; Width = 1200.0; Height = 800.0 }
+    return @{ Left = 0.0; Top = 0.0; Width = 1200.0; Height = 800.0; Right = 1200.0; Bottom = 800.0 }
 }
 
 function Get-UiaInteractiveControls {
@@ -1004,6 +1281,259 @@ function Write-UiaDiag {
     } catch { }
 }
 
+function Find-SidePanelToggleButton {
+    param([IntPtr]$Hwnd)
+    $bounds = Get-AgWindowBounds -Hwnd $Hwnd
+    $items = Get-UiaInteractiveControls -Hwnd $Hwnd -IncludeSamePidPopups $false
+    foreach ($entry in $items) {
+        $el = $entry.Element
+        try {
+            $cur = $el.Current
+            if ($cur.ControlType -ne [System.Windows.Automation.ControlType]::Button) { continue }
+            $name = [string]$cur.Name
+            if (-not $name -or ($name -inotmatch '^Toggle Side Panel(\b|$)')) { continue }
+            $rect = Get-ValidElementRect -El $el
+            if ($null -eq $rect) { continue }
+            if ($rect.Left -lt ($bounds.Left + $bounds.Width * 0.40)) { continue }
+            return $el
+        } catch { }
+    }
+    return $null
+}
+
+function Find-NewTabButton {
+    param([IntPtr]$Hwnd)
+    $bounds = Get-AgWindowBounds -Hwnd $Hwnd
+    $items = Get-UiaInteractiveControls -Hwnd $Hwnd -IncludeSamePidPopups $false
+    $candidates = New-Object System.Collections.ArrayList
+    foreach ($entry in $items) {
+        $el = $entry.Element
+        try {
+            $cur = $el.Current
+            if ($cur.ControlType -ne [System.Windows.Automation.ControlType]::Button) { continue }
+            $name = ([string]$cur.Name).Trim()
+            if (-not $name -or ($name -inotmatch '^(New Tab|Add Tab|Open New Tab)$')) { continue }
+            $rect = Get-ValidElementRect -El $el
+            if ($null -eq $rect) { continue }
+            if ($rect.Left -lt ($bounds.Left + $bounds.Width * 0.35)) { continue }
+            [void]$candidates.Add([PSCustomObject]@{ Left = $rect.Left; Element = $el })
+        } catch { }
+    }
+    if ($candidates.Count -gt 0) {
+        return ($candidates | Sort-Object -Property Left -Descending | Select-Object -First 1).Element
+    }
+    return $null
+}
+
+function Get-UiaInputTextElements {
+    param([IntPtr]$Hwnd)
+    $list = New-Object System.Collections.ArrayList
+    if ($Hwnd -eq [IntPtr]::Zero) { return @() }
+    try {
+        $rootEl = [System.Windows.Automation.AutomationElement]::FromHandle($Hwnd)
+        if (-not $rootEl) { return @() }
+        $cond = [System.Windows.Automation.OrCondition]::new([System.Windows.Automation.Condition[]]@(
+            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit),
+            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ComboBox)
+        ))
+        $found = $rootEl.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
+        foreach ($el in $found) {
+            [void]$list.Add($el)
+        }
+    } catch { }
+    return $list.ToArray()
+}
+
+function Find-SidebarSearchBox {
+    param([IntPtr]$Hwnd)
+    $bounds = Get-AgWindowBounds -Hwnd $Hwnd
+    $scaleX = Get-WindowScaleFromDpi -Hwnd $Hwnd
+    $inputs = Get-UiaInputTextElements -Hwnd $Hwnd
+    foreach ($el in $inputs) {
+        try {
+            $cur = $el.Current
+            $rect = Get-ValidElementRect -El $el
+            if ($null -eq $rect) { continue }
+            if ($rect.Left -lt ($bounds.Left + [Math]::Min(260.0 / $scaleX, $bounds.Width * 0.30))) { continue }
+            $name = ([string]$cur.Name).Trim()
+            $help = ([string]$cur.HelpText).Trim()
+            $combined = "$name $help"
+            if ($combined -imatch 'Search tabs,\s*files and more') {
+                return @{ Element = $el; Kind = 'remote' }
+            }
+            if ($combined -imatch 'Search or enter a URL') {
+                return @{ Element = $el; Kind = 'local' }
+            }
+        } catch { }
+    }
+    return $null
+}
+
+function Set-UiaInputText {
+    param(
+        $El,
+        [string]$Text
+    )
+    if ($null -eq $El) { return $false }
+    try {
+        $pat = $null
+        if ($El.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pat)) {
+            $El.SetFocus()
+            $pat.SetValue($Text)
+            return $true
+        }
+    } catch { }
+    try {
+        $El.SetFocus()
+    } catch { }
+    if (-not (Click-UiaCenter -El $El)) { return $false }
+    Start-Sleep -Milliseconds 40
+    [CmWin32]::SendSelectAllDelete()
+    Start-Sleep -Milliseconds 30
+    [CmWin32]::SendUnicodeText($Text)
+    return $true
+}
+
+function Find-SearchContextMeterResult {
+    param([IntPtr]$Hwnd)
+    $bounds = Get-AgWindowBounds -Hwnd $Hwnd
+    $scaleX = Get-WindowScaleFromDpi -Hwnd $Hwnd
+    $minLeft = $bounds.Left + [Math]::Min(260.0 / $scaleX, $bounds.Width * 0.30)
+    $items = Get-UiaInteractiveControls -Hwnd $Hwnd -IncludeSamePidPopups $true
+    $matches = New-Object System.Collections.ArrayList
+    foreach ($entry in $items) {
+        $el = $entry.Element
+        try {
+            $cur = $el.Current
+            $ct = $cur.ControlType
+            if ($ct -eq [System.Windows.Automation.ControlType]::Edit -or $ct -eq [System.Windows.Automation.ControlType]::ComboBox) { continue }
+            $name = ([string]$cur.Name).Trim()
+            if (-not $name) { continue }
+            if ($name -imatch 'Search Google|Close Context Meter') { continue }
+            if ($name -inotmatch '^(Context Meter|Context & Token Meter)(\s|$)') { continue }
+            $rect = Get-ValidElementRect -El $el
+            if ($null -eq $rect) { continue }
+            if (-not $entry.IsPopup -and $rect.Left -lt $minLeft) { continue }
+            $rank = if ($name -ieq 'Context Meter' -or $name -ieq 'Context & Token Meter') { 0 } else { 1 }
+            [void]$matches.Add([PSCustomObject]@{ Rank = $rank; Top = $rect.Top; Element = $el })
+        } catch { }
+    }
+    if ($matches.Count -gt 0) {
+        return ($matches | Sort-Object -Property Rank, Top | Select-Object -First 1).Element
+    }
+    return $null
+}
+
+function Find-EdgeExecutable {
+    $cmd = Get-Command 'msedge.exe' -ErrorAction SilentlyContinue
+    if ($cmd -and $cmd.Source -and (Test-Path -LiteralPath $cmd.Source)) {
+        return $cmd.Source
+    }
+    $candidates = @(
+        (Join-Path $env:ProgramFiles 'Microsoft\Edge\Application\msedge.exe'),
+        (Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'),
+        (Join-Path $env:LOCALAPPDATA 'Microsoft\Edge\Application\msedge.exe')
+    )
+    foreach ($p in $candidates) {
+        if ($p -and (Test-Path -LiteralPath $p)) { return $p }
+    }
+    return $null
+}
+
+function Open-StandalonePanelWindow {
+    param([IntPtr]$TargetHwnd)
+    $existing = $state.standaloneProc
+    if ($existing -ne $null) {
+        try {
+            if (-not $existing.HasExited -and $existing.MainWindowHandle -ne [IntPtr]::Zero) {
+                [void][CmWin32]::SetForegroundWindow($existing.MainWindowHandle)
+                return $true
+            }
+        } catch { }
+        $state.standaloneProc = $null
+    }
+
+    $edgePath = Find-EdgeExecutable
+    if (-not $edgePath) { return $false }
+
+    $ticketUrl = $null
+    try {
+        $req = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Post, "$sidecarUrl/api/standalone-ticket")
+        if ($sidecarToken) {
+            [void]$req.Headers.TryAddWithoutValidation('x-sidecar-token', $sidecarToken)
+        }
+        $req.Content = New-Object System.Net.Http.StringContent('{}', [System.Text.Encoding]::UTF8, 'application/json')
+        $resp = $httpClient.SendAsync($req).GetAwaiter().GetResult()
+        if ($resp.IsSuccessStatusCode) {
+            $parsed = ($resp.Content.ReadAsStringAsync().GetAwaiter().GetResult()) | ConvertFrom-Json
+            if ($parsed -and $parsed.url) {
+                $ticketUrl = [string]$parsed.url
+            }
+        }
+    } catch { }
+    if (-not $ticketUrl) { return $false }
+
+    $scaleX = Get-WindowScaleFromDpi -Hwnd $TargetHwnd
+    $agBounds = Get-AgWindowBounds -Hwnd $TargetHwnd
+    $wa = Get-WorkAreaForWindow -Hwnd $TargetHwnd -ScaleX $scaleX
+    $dock = Compute-StandaloneDockRect -AgBoundsPx $agBounds -WorkAreaPx $wa -ScaleX $scaleX -PreferredWidthDip 420.0
+
+    $profileDir = Join-Path $env:LOCALAPPDATA 'AntigravityContextMeter\edge-profile'
+    try {
+        if (-not (Test-Path -LiteralPath $profileDir)) {
+            [void](New-Item -ItemType Directory -Path $profileDir -Force)
+        }
+    } catch { }
+
+    $argList = @(
+        "--app=$ticketUrl",
+        "--window-position=$($dock.LeftDip),$($dock.TopDip)",
+        "--window-size=$($dock.WidthDip),$($dock.HeightDip)",
+        "--user-data-dir=`"$profileDir`"",
+        '--no-first-run',
+        '--no-default-browser-check'
+    )
+    try {
+        $proc = Start-Process -FilePath $edgePath -ArgumentList $argList -PassThru
+        $state.standaloneProc = $proc
+        $state.dockPendingHwnd = $TargetHwnd
+        $state.dockPendingRect = $dock
+        $dockTimer = New-Object System.Windows.Threading.DispatcherTimer
+        $dockTimer.Interval = [TimeSpan]::FromMilliseconds(450)
+        $dockTimer.Add_Tick({
+            param($ds, $de)
+            $ds.Stop()
+            $p = $state.standaloneProc
+            $d = $state.dockPendingRect
+            if ($p -ne $null -and $d -ne $null) {
+                try {
+                    $p.Refresh()
+                    if (-not $p.HasExited -and $p.MainWindowHandle -ne [IntPtr]::Zero) {
+                        [void][CmWin32]::SetWindowPos($p.MainWindowHandle, [IntPtr]::Zero, [int]$d.LeftPx, [int]$d.TopPx, [int]$d.WidthPx, [int]$d.HeightPx, 0x0044)
+                    }
+                } catch { }
+            }
+        })
+        $dockTimer.Start()
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+function Close-SidePanelIfOpenedByScript {
+    param($Seq)
+    if ($Seq -and $Seq.openedSidePanel) {
+        $spBtn = Find-SidePanelToggleButton -Hwnd $Seq.hwnd
+        if ($spBtn) {
+            [void](Invoke-UiaElement -El $spBtn -HoverOnly $false)
+        } else {
+            [CmWin32]::SendCtrlShiftB()
+        }
+        $Seq.openedSidePanel = $false
+    }
+}
+
 function Start-OpenContextMeterSequence {
     param([IntPtr]$TargetHwnd)
     if ($TargetHwnd -eq [IntPtr]::Zero -or -not [CmWin32]::IsWindow($TargetHwnd)) { return }
@@ -1013,10 +1543,11 @@ function Start-OpenContextMeterSequence {
     }
     [void][CmWin32]::SetForegroundWindow($TargetHwnd)
     $state.openSeq = @{
-        step = 'wake'
+        step = 'scan1'
         hwnd = $TargetHwnd
-        triedOverview = $false
-        wakeRetried = $false
+        openedSidePanel = $false
+        retries = 0
+        searchEl = $null
     }
     $seqTimer = New-Object System.Windows.Threading.DispatcherTimer
     $seqTimer.Interval = [TimeSpan]::FromMilliseconds(80)
@@ -1029,18 +1560,6 @@ function Start-OpenContextMeterSequence {
             return
         }
 
-        if ($seq.step -eq 'wake') {
-            $probe = Get-UiaInteractiveControls -Hwnd $seq.hwnd -IncludeSamePidPopups $false
-            if (@($probe).Count -eq 0 -and -not $seq.wakeRetried) {
-                $seq.wakeRetried = $true
-                $seq.step = 'scan1'
-                $s.Interval = [TimeSpan]::FromMilliseconds(150)
-                $s.Start()
-                return
-            }
-            $seq.step = 'scan1'
-        }
-
         if ($seq.step -eq 'scan1') {
             $t = Find-ContextMeterTarget -Hwnd $seq.hwnd -IncludeSamePidPopups $false -RequireTabOrRightPane $true
             if ($t) {
@@ -1048,96 +1567,114 @@ function Start-OpenContextMeterSequence {
                 $state.openTimer = $null
                 return
             }
-            $p = Find-PluginsTrigger -Hwnd $seq.hwnd
-            if ($p) {
-                [void](Invoke-UiaElement -El $p -HoverOnly $true)
-                $seq.step = 'afterPluginsHover'
-                $s.Interval = [TimeSpan]::FromMilliseconds(200)
+            $sb = Find-SidebarSearchBox -Hwnd $seq.hwnd
+            if ($sb) {
+                $seq.step = 'inspectSearch'
+            } else {
+                $nt = Find-NewTabButton -Hwnd $seq.hwnd
+                if ($nt) {
+                    [void](Invoke-UiaElement -El $nt -HoverOnly $false)
+                    $seq.retries = 0
+                    $seq.step = 'inspectSearch'
+                    $s.Interval = [TimeSpan]::FromMilliseconds(180)
+                    $s.Start()
+                    return
+                }
+                $sp = Find-SidePanelToggleButton -Hwnd $seq.hwnd
+                if ($sp) {
+                    [void](Invoke-UiaElement -El $sp -HoverOnly $false)
+                } else {
+                    [CmWin32]::SendCtrlShiftB()
+                }
+                $seq.openedSidePanel = $true
+                $seq.retries = 0
+                $seq.step = 'afterSidePanelOpen'
+                $s.Interval = [TimeSpan]::FromMilliseconds(260)
                 $s.Start()
                 return
             }
-            $ov = Find-OverviewToggleButton -Hwnd $seq.hwnd
-            if ($ov) { [void](Invoke-UiaElement -El $ov -HoverOnly $false) } else { [CmWin32]::SendCtrlAltO() }
-            $seq.triedOverview = $true
-            $seq.step = 'afterOverview'
-            $s.Interval = [TimeSpan]::FromMilliseconds(240)
-            $s.Start()
-            return
         }
 
-        if ($seq.step -eq 'afterPluginsHover') {
-            $t = Find-ContextMeterTarget -Hwnd $seq.hwnd -IncludeSamePidPopups $true -RequireTabOrRightPane $false
-            if ($t) {
-                [void](Invoke-UiaElement -El $t -HoverOnly $false)
-                $state.openTimer = $null
-                return
-            }
-            $p = Find-PluginsTrigger -Hwnd $seq.hwnd
-            if ($p) {
-                [void](Invoke-UiaElement -El $p -HoverOnly $false)
-                $seq.step = 'afterPluginsClick'
-                $s.Interval = [TimeSpan]::FromMilliseconds(200)
-                $s.Start()
-                return
-            }
-            $seq.step = 'tryOverviewOrFallback'
-        }
-
-        if ($seq.step -eq 'afterPluginsClick') {
-            $t = Find-ContextMeterTarget -Hwnd $seq.hwnd -IncludeSamePidPopups $true -RequireTabOrRightPane $false
-            if ($t) {
-                [void](Invoke-UiaElement -El $t -HoverOnly $false)
-                $state.openTimer = $null
-                return
-            }
-            $seq.step = 'tryOverviewOrFallback'
-        }
-
-        if ($seq.step -eq 'tryOverviewOrFallback') {
-            if (-not $seq.triedOverview) {
-                $ov = Find-OverviewToggleButton -Hwnd $seq.hwnd
-                if ($ov) { [void](Invoke-UiaElement -El $ov -HoverOnly $false) } else { [CmWin32]::SendCtrlAltO() }
-                $seq.triedOverview = $true
-                $seq.step = 'afterOverview'
-                $s.Interval = [TimeSpan]::FromMilliseconds(240)
-                $s.Start()
-                return
-            }
-            $seq.step = 'fallback'
-        }
-
-        if ($seq.step -eq 'afterOverview') {
-            $t = Find-ContextMeterTarget -Hwnd $seq.hwnd -IncludeSamePidPopups $true -RequireTabOrRightPane $false
-            if ($t) {
-                [void](Invoke-UiaElement -El $t -HoverOnly $false)
-                $state.openTimer = $null
-                return
-            }
-            $p = Find-PluginsTrigger -Hwnd $seq.hwnd
-            if ($p) {
-                [void](Invoke-UiaElement -El $p -HoverOnly $true)
-                $seq.step = 'afterPluginsHover'
-                $s.Interval = [TimeSpan]::FromMilliseconds(200)
-                $s.Start()
-                return
-            }
-            $seq.step = 'fallback'
-        }
-
-        if ($seq.step -eq 'fallback') {
-            Write-UiaDiag -Hwnd $seq.hwnd
-            [CmWin32]::SendCtrlShiftB()
-            $seq.step = 'afterSidePanelFallback'
-            $s.Interval = [TimeSpan]::FromMilliseconds(200)
-            $s.Start()
-            return
-        }
-
-        if ($seq.step -eq 'afterSidePanelFallback') {
+        if ($seq.step -eq 'afterSidePanelOpen') {
             $t = Find-ContextMeterTarget -Hwnd $seq.hwnd -IncludeSamePidPopups $false -RequireTabOrRightPane $true
             if ($t) {
                 [void](Invoke-UiaElement -El $t -HoverOnly $false)
+                $state.openTimer = $null
+                return
             }
+            $sb = Find-SidebarSearchBox -Hwnd $seq.hwnd
+            if ($sb) {
+                $seq.step = 'inspectSearch'
+            } else {
+                $nt = Find-NewTabButton -Hwnd $seq.hwnd
+                if ($nt) {
+                    [void](Invoke-UiaElement -El $nt -HoverOnly $false)
+                    $seq.retries = 0
+                    $seq.step = 'inspectSearch'
+                    $s.Interval = [TimeSpan]::FromMilliseconds(180)
+                    $s.Start()
+                    return
+                }
+                if ($seq.retries -lt 2) {
+                    $seq.retries += 1
+                    $s.Interval = [TimeSpan]::FromMilliseconds(200)
+                    $s.Start()
+                    return
+                }
+                Write-UiaDiag -Hwnd $seq.hwnd
+                Close-SidePanelIfOpenedByScript -Seq $seq
+                [void](Open-StandalonePanelWindow -TargetHwnd $seq.hwnd)
+                $state.openTimer = $null
+                return
+            }
+        }
+
+        if ($seq.step -eq 'inspectSearch') {
+            $sb = Find-SidebarSearchBox -Hwnd $seq.hwnd
+            if (-not $sb) {
+                if ($seq.retries -lt 2) {
+                    $seq.retries += 1
+                    $s.Interval = [TimeSpan]::FromMilliseconds(180)
+                    $s.Start()
+                    return
+                }
+                Write-UiaDiag -Hwnd $seq.hwnd
+                Close-SidePanelIfOpenedByScript -Seq $seq
+                [void](Open-StandalonePanelWindow -TargetHwnd $seq.hwnd)
+                $state.openTimer = $null
+                return
+            }
+            if ($sb.Kind -eq 'remote') {
+                Close-SidePanelIfOpenedByScript -Seq $seq
+                [void](Open-StandalonePanelWindow -TargetHwnd $seq.hwnd)
+                $state.openTimer = $null
+                return
+            }
+            $seq.searchEl = $sb.Element
+            [void](Set-UiaInputText -El $sb.Element -Text 'Context Meter')
+            $seq.retries = 0
+            $seq.step = 'pickSearchResult'
+            $s.Interval = [TimeSpan]::FromMilliseconds(260)
+            $s.Start()
+            return
+        }
+
+        if ($seq.step -eq 'pickSearchResult') {
+            $res = Find-SearchContextMeterResult -Hwnd $seq.hwnd
+            if ($res) {
+                [void](Invoke-UiaElement -El $res -HoverOnly $false)
+                $state.openTimer = $null
+                return
+            }
+            if ($seq.retries -lt 2) {
+                $seq.retries += 1
+                $s.Interval = [TimeSpan]::FromMilliseconds(200)
+                $s.Start()
+                return
+            }
+            Write-UiaDiag -Hwnd $seq.hwnd
+            Close-SidePanelIfOpenedByScript -Seq $seq
+            [void](Open-StandalonePanelWindow -TargetHwnd $seq.hwnd)
             $state.openTimer = $null
         }
     })
@@ -1213,6 +1750,102 @@ function Click-UiaCenter {
     return $true
 }
 
+function Invoke-UiaElementStable {
+    param(
+        $El,
+        [IntPtr]$Hwnd
+    )
+    if (-not $El) { return $false }
+    try {
+        $pat = $null
+        if ($El.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pat)) {
+            $pat.Select()
+            return $true
+        }
+        if ($El.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pat)) {
+            $pat.Invoke()
+            return $true
+        }
+        if ($El.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$pat)) {
+            $pat.Toggle()
+            return $true
+        }
+    } catch { }
+    $scaleX = Get-WindowScaleFromDpi -Hwnd $Hwnd
+    $maxDeltaPx = 3.0 / $scaleX
+    $r1 = Get-ValidElementRect -El $El
+    if ($null -eq $r1) { return $false }
+    Start-Sleep -Milliseconds 120
+    $r2 = Get-ValidElementRect -El $El
+    if ($null -eq $r2) { return $false }
+    $dx = [Math]::Abs($r2.Left - $r1.Left)
+    $dy = [Math]::Abs($r2.Top - $r1.Top)
+    if ($dx -gt $maxDeltaPx -or $dy -gt $maxDeltaPx) {
+        return $false
+    }
+    $x = [int][Math]::Round($r2.Left + $r2.Width / 2.0)
+    $y = [int][Math]::Round($r2.Top + $r2.Height / 2.0)
+    [CmWin32]::MoveAndClick($x, $y, $true)
+    return $true
+}
+
+function Test-UiaElementSelected {
+    param($El)
+    if (-not $El) { return $false }
+    try {
+        $pat = $null
+        if ($El.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pat)) {
+            return [bool]$pat.Current.IsSelected
+        }
+        if ($El.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$pat)) {
+            return ($pat.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On)
+        }
+    } catch { }
+    return $false
+}
+
+function Find-LeftNavPluginsItem {
+    param([IntPtr]$Hwnd)
+    $bounds = Get-AgWindowBounds -Hwnd $Hwnd
+    $scaleX = Get-WindowScaleFromDpi -Hwnd $Hwnd
+    $maxLeft = $bounds.Left + [Math]::Min(320.0 / $scaleX, $bounds.Width * 0.45)
+    $items = Get-UiaInteractiveControls -Hwnd $Hwnd -IncludeSamePidPopups $false
+    $candidates = New-Object System.Collections.ArrayList
+    foreach ($entry in $items) {
+        $el = $entry.Element
+        try {
+            $cur = $el.Current
+            $name = ([string]$cur.Name).Trim()
+            if ($name -inotmatch '^(Plugins|Customizations|Extensions)$') { continue }
+            $rect = Get-ValidElementRect -El $el
+            if ($null -eq $rect -or $rect.Left -ge $maxLeft) { continue }
+            $rank = if ($name -ieq 'Plugins') { 0 } else { 1 }
+            [void]$candidates.Add([PSCustomObject]@{ Rank = $rank; Left = $rect.Left; Element = $el })
+        } catch { }
+    }
+    if ($candidates.Count -gt 0) {
+        return ($candidates | Sort-Object -Property Rank, Left | Select-Object -First 1).Element
+    }
+    return $null
+}
+
+function Find-PluginsPageSearchBox {
+    param([IntPtr]$Hwnd)
+    $inputs = Get-UiaInputTextElements -Hwnd $Hwnd
+    foreach ($el in $inputs) {
+        try {
+            $cur = $el.Current
+            $rect = Get-ValidElementRect -El $el
+            if ($null -eq $rect) { continue }
+            $combined = "$($cur.Name) $($cur.HelpText)"
+            if ($combined -imatch 'Search plugins') {
+                return $el
+            }
+        } catch { }
+    }
+    return $null
+}
+
 function Open-PluginSettingsPage {
     param([IntPtr]$TargetHwnd)
     if ($TargetHwnd -eq [IntPtr]::Zero -or -not [CmWin32]::IsWindow($TargetHwnd)) { return }
@@ -1221,7 +1854,7 @@ function Open-PluginSettingsPage {
         $state.openTimer.Stop()
         $state.openTimer = $null
     }
-    $state.openSeq = @{ step = 'findPlugins'; hwnd = $TargetHwnd; retries = 0 }
+    $state.openSeq = @{ step = 'findPlugins'; hwnd = $TargetHwnd; retries = 0; filtered = $false }
     $seqTimer = New-Object System.Windows.Threading.DispatcherTimer
     $seqTimer.Interval = [TimeSpan]::FromMilliseconds(120)
     $seqTimer.Add_Tick({
@@ -1233,14 +1866,20 @@ function Open-PluginSettingsPage {
             return
         }
         if ($seq.step -eq 'findPlugins') {
-            $el = Find-AnyUiaByNames -Hwnd $seq.hwnd -Names @('Plugins', 'Customizations', 'Extensions')
+            $el = Find-LeftNavPluginsItem -Hwnd $seq.hwnd
             if (-not $el) {
                 $el = Find-AnyUiaByNames -Hwnd $seq.hwnd -Names @('^(Plugins|Customizations|Extensions)(\b|\s|$)') -PartialMatch
             }
-            if (Click-UiaCenter -El $el) {
+            if ($el -and (Invoke-UiaElementStable -El $el -Hwnd $seq.hwnd)) {
                 $seq.step = 'clickInstalled'
                 $seq.retries = 0
                 $s.Interval = [TimeSpan]::FromMilliseconds(260)
+                $s.Start()
+                return
+            }
+            if ($seq.retries -lt 3) {
+                $seq.retries += 1
+                $s.Interval = [TimeSpan]::FromMilliseconds(200)
                 $s.Start()
                 return
             }
@@ -1250,27 +1889,60 @@ function Open-PluginSettingsPage {
         }
         if ($seq.step -eq 'clickInstalled') {
             $inst = Find-AnyUiaByNames -Hwnd $seq.hwnd -Names @('Installed')
-            if (Click-UiaCenter -El $inst) {
+            if ($inst) {
+                if (Test-UiaElementSelected -El $inst) {
+                    $seq.step = 'findPluginCard'
+                    $seq.retries = 0
+                } elseif (Invoke-UiaElementStable -El $inst -Hwnd $seq.hwnd) {
+                    $seq.step = 'verifyInstalled'
+                    $seq.retries = 0
+                    $s.Interval = [TimeSpan]::FromMilliseconds(240)
+                    $s.Start()
+                    return
+                }
+            }
+            if ($seq.step -eq 'clickInstalled') {
+                if ($seq.retries -lt 4) {
+                    $seq.retries += 1
+                    $s.Interval = [TimeSpan]::FromMilliseconds(220)
+                    $s.Start()
+                    return
+                }
                 $seq.step = 'findPluginCard'
                 $seq.retries = 0
-                $s.Interval = [TimeSpan]::FromMilliseconds(300)
-                $s.Start()
-                return
             }
-            if ($seq.retries -lt 3) {
+        }
+        if ($seq.step -eq 'verifyInstalled') {
+            $inst = Find-AnyUiaByNames -Hwnd $seq.hwnd -Names @('Installed')
+            if ($inst -and (Test-UiaElementSelected -El $inst)) {
+                $seq.step = 'findPluginCard'
+                $seq.retries = 0
+            } elseif ($inst -and $seq.retries -lt 3) {
                 $seq.retries += 1
-                $s.Interval = [TimeSpan]::FromMilliseconds(220)
+                [void](Invoke-UiaElementStable -El $inst -Hwnd $seq.hwnd)
+                $s.Interval = [TimeSpan]::FromMilliseconds(240)
                 $s.Start()
                 return
+            } else {
+                $seq.step = 'findPluginCard'
+                $seq.retries = 0
             }
-            $seq.step = 'findPluginCard'
-            $seq.retries = 0
         }
         if ($seq.step -eq 'findPluginCard') {
             $card = Find-AnyUiaByNames -Hwnd $seq.hwnd -Names @('Context & Token Meter', 'context-meter') -PartialMatch
-            if (Click-UiaCenter -El $card) {
+            if ($card -and (Invoke-UiaElementStable -El $card -Hwnd $seq.hwnd)) {
                 $state.openTimer = $null
                 return
+            }
+            if (-not $seq.filtered) {
+                $searchBox = Find-PluginsPageSearchBox -Hwnd $seq.hwnd
+                if ($searchBox) {
+                    $seq.filtered = $true
+                    [void](Set-UiaInputText -El $searchBox -Text 'Context & Token Meter')
+                    $s.Interval = [TimeSpan]::FromMilliseconds(280)
+                    $s.Start()
+                    return
+                }
             }
             if ($seq.retries -lt 3) {
                 $seq.retries += 1
@@ -1300,9 +1972,8 @@ function Get-TopBarAnchorRightMargin {
     try {
         $rootEl = [System.Windows.Automation.AutomationElement]::FromHandle($Hwnd)
         if (-not $rootEl) { return $null }
-        $r = $rootEl.Current.BoundingRectangle
-        if ($r.IsEmpty -or $r.Width -le 0 -or $r.Height -le 0) { return $null }
-        $bounds = @{ Left = [double]$r.Left; Top = [double]$r.Top; Width = [double]$r.Width; Height = [double]$r.Height; Right = [double]$r.Left + [double]$r.Width }
+        $bounds = Get-AgWindowBounds -Hwnd $Hwnd
+        if (-not $bounds -or $bounds.Width -le 0 -or $bounds.Height -le 0) { return $null }
         $topStripLimitPx = $bounds.Top + (74.0 / $ScaleX)
         $btnMaxTopPx = $bounds.Top + (56.0 / $ScaleX)
         $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
@@ -1311,7 +1982,7 @@ function Get-TopBarAnchorRightMargin {
         $buttons = New-Object System.Collections.ArrayList
         $visited = 0
 
-        while ($queue.Count -gt 0 -and $visited -lt 220) {
+        while ($queue.Count -gt 0 -and $visited -lt 500) {
             $node = $queue.Dequeue()
             $visited += 1
             $el = $node.El
@@ -1328,6 +1999,7 @@ function Get-TopBarAnchorRightMargin {
                     $hDip = $rect.Height * $ScaleX
                     if ($wDip -ge 14.0 -and $wDip -le 54.0 -and $hDip -ge 14.0 -and $hDip -le 44.0 -and $rect.Top -ge $bounds.Top -and $rect.Top -le $btnMaxTopPx) {
                         [void]$buttons.Add(@{
+                            Name = ([string]$cur.Name).Trim()
                             Left = [double]$rect.Left
                             Right = [double]$rect.Left + [double]$rect.Width
                             Top = [double]$rect.Top
@@ -1338,7 +2010,7 @@ function Get-TopBarAnchorRightMargin {
                     }
                     continue
                 }
-                if ($node.Depth -lt 12) {
+                if ($node.Depth -lt 24) {
                     $child = $walker.GetFirstChild($el)
                     while ($null -ne $child) {
                         $queue.Enqueue([PSCustomObject]@{ El = $child; Depth = $node.Depth + 1 })
@@ -1411,9 +2083,8 @@ $timer.Add_Tick({
             if (-not $capsuleWin.IsVisible) {
                 $capsuleWin.Show()
             }
-            $src = [System.Windows.PresentationSource]::FromVisual($capsuleWin)
-            $scaleX = if ($src -and $src.CompositionTarget) { $src.CompositionTarget.TransformFromDevice.M11 } else { 1.0 }
-            $scaleY = if ($src -and $src.CompositionTarget) { $src.CompositionTarget.TransformFromDevice.M22 } else { 1.0 }
+            $scaleX = Get-WindowScaleFromDpi -Hwnd $trackHwnd
+            $scaleY = $scaleX
             $rightDip = $rect.Right * $scaleX
             $winWidthPx = $rect.Right - $rect.Left
             $state.lastAgRightDip = $rightDip
