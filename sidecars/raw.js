@@ -39,11 +39,21 @@ export const MODEL_FALLBACK_NAMES = Object.freeze({
   MODEL_PLACEHOLDER_M534: 'Gemini 4 Neon (Low)',
   MODEL_PLACEHOLDER_M535: 'Gemini 4 Neon (XHigh)',
 
+  // Gemini 4 (API Key)
+  MODEL_PLACEHOLDER_M461: 'Gemini 4 Hydrogen (High - API)',
+  MODEL_PLACEHOLDER_M462: 'Gemini 4 Hydrogen (Medium - API)',
+  MODEL_PLACEHOLDER_M463: 'Gemini 4 Hydrogen (Low - API)',
+  MODEL_PLACEHOLDER_M464: 'Gemini 4 Hydrogen (XHigh - API)',
+  MODEL_PLACEHOLDER_M465: 'Gemini 4 Neon (Low - API)',
+  MODEL_PLACEHOLDER_M466: 'Gemini 4 Neon (Medium - API)',
+  MODEL_PLACEHOLDER_M467: 'Gemini 4 Neon (High - API)',
+  MODEL_PLACEHOLDER_M468: 'Gemini 4 Neon (XHigh - API)',
+
   // Orchestrators & Workers
   MODEL_PLACEHOLDER_M537: 'Orchestrator (Neon)',
   MODEL_PLACEHOLDER_M667: 'Orchestrator (Carbon)',
   MODEL_PLACEHOLDER_M668: 'Orchestrator (Argon)',
-  MODEL_PLACEHOLDER_M669: 'Gemini 4 Hydrogen (Orchestrator)',
+  MODEL_PLACEHOLDER_M669: 'Gemini Helium (Orchestrator)',
   MODEL_PLACEHOLDER_M681: 'Orchestrator (Argon)',
 
   // Gemini 3.x & 2.5
@@ -65,6 +75,7 @@ export const MODEL_FALLBACK_NAMES = Object.freeze({
   MODEL_GOOGLE_GEMINI_2_5_FLASH_LITE: 'Gemini 3.5 Flash Lite (2.5 Lite)',
   MODEL_GOOGLE_GEMINI_2_5_FLASH_THINKING: 'Gemini 3.5 Flash Lite (2.5 Thinking)',
   MODEL_PLACEHOLDER_M16: 'Gemini 3.1 Pro (High)',
+  MODEL_PLACEHOLDER_M37: 'Gemini 3.1 Pro (High - API)',
   MODEL_PLACEHOLDER_M36: 'Gemini 3.1 Pro (Low)',
   MODEL_PLACEHOLDER_M21: 'Gemini 3.1 Flash Image',
   MODEL_PLACEHOLDER_M50: 'Gemini 3.1 Flash Lite',
