@@ -30,8 +30,8 @@ An official Google Antigravity Sidecar UI plugin (`context-meter`) that monitors
 
 1. In a local conversation or the welcome screen, press `Ctrl+Shift+B` (or click **Toggle Side Panel** in the top-right corner) to open the right sidebar.
 2. If another tab is already open in the sidebar, click `+` (**New Tab**) at the top to open a new tab.
-3. Type `Context Meter` into the `Search or enter a URL` box, then click **Context Meter** under the **Plugins** section (avoid clicking `Search Google for "Context Meter"` under **Web**).
-4. **Remote Host Conversations**: Antigravity does not support local plugins inside remote host AGY conversations, so **Context Meter** will not appear in the sidebar search. Instead, click **Open Side Panel** (`在側邊欄開啟資訊面板`) from the Windows floating capsule menu, and it will automatically open a standalone compact window.
+3. Type `Context & Token Meter` into the `Search or enter a URL` box, then click **Context & Token Meter** under the **Plugins** section (avoid clicking `Search Google for "Context & Token Meter"` under **Web**).
+4. **Remote Host Conversations**: Antigravity does not support local plugins inside remote host AGY conversations, so **Context & Token Meter** will not appear in the sidebar search. Instead, click **Open Side Panel** (`在側邊欄開啟資訊面板`) from the Windows floating capsule menu, and it will automatically open a standalone compact window.
 
 ### 3. How to Toggle the Floating Bar (Windows Only)
 
@@ -43,45 +43,31 @@ An official Google Antigravity Sidecar UI plugin (`context-meter`) that monitors
 
 ## 1. Implemented Features
 
-### 1.1 Local Read-Only RPC Telemetry Core (`sidecars/panel/metrics.mjs`)
+### 1.1 Core Capabilities
 
-- **Strict Loopback Guard**: `isStrictLoopbackAddress` restricts RPC targets strictly to `127.0.0.1`, `localhost`, `::1`, or `[::1]`, rejecting any remote or non-loopback host.
-- **Read-Only RPC Allowlist**: Permits only 5 read-only `language_server` methods:
-  - `GetUserStatus`
-  - `GetAvailableModels`
-  - `RetrieveUserQuotaSummary`
-  - `GetAllCascadeTrajectories`
-  - `GetCascadeTrajectory`
-- **Context & Speed Analytics**:
-  - Reads each model's compaction threshold (`compactLimit`) and upper bound (`maxTokens`), computing context utilization, uncached input (`inputTokens`), cache reads (`cacheReadTokens`), and cache hit rate.
-  - Classifies context pressure into `< 80k` (safe), `80k–140k` (warning), and `>= 140k` (reopen / compact recommended).
-  - Calculates per-step `TPS` and `TTFT`, plus weighted session `avgTps` (`tpsOutputSum / tpsGenSecSum`) to prevent short-step outliers from skewing the average.
-- **Quota Throttling & Active Conversation Tracking**:
-  - Enforces a 60-second quota cache TTL and a 5-second manual refresh cooldown.
-  - Resolves the active conversation automatically via explicit ID, window title matching, panel heartbeat, and running status; manual refresh also invalidates trajectory caches.
-- **Per-Model Usage Distribution & API Cost Estimation (v0.2.0–v1.0.0)**:
-  - Aggregates cross-conversation token consumption across `5h`, `1d`, `7d`, `14d`, and `30d` windows sorted descending by total tokens (calls, uncached input, cache read, and output), caching parsed steps by `(lastModifiedTime, stepCount)` to avoid redundant RPC calls.
-  - Estimates API-equivalent USD cost using official per-1M token pricing (Gemini 4 / 3 / 2.5 and Claude Opus / Sonnet), displayed inline at the top-right beside total tokens and share percentage.
-- **Synced Tracked Quota Selection (New in v0.3.0)**:
-  - Supports pinning a specific quota bucket in the side panel or switching via the Windows floating menu (with auto-lowest fallback when unset or missing), persisted in `sidecars/panel/settings.json`.
-- **Scope Separation, Titlebar Auto-Alignment & Model Catalog (New in v0.4.0)**:
-  - Added "Current Conversation" and "Account-Wide" scope banners with colored left card accents to separate per-conversation telemetry from cross-conversation account usage.
-  - Windows floating overlay auto-aligns with titlebar action buttons across sidebar toggles and persists manual right-drag positions in `settings.json`.
-  - Extracted model fallback names, display overrides, and API pricing rules into `sidecars/raw.js`, plus total estimated USD in the distribution footer.
-- **Added Gemini Helium Model Data (New in v0.4.1)**:
-  - Added fallback names for `MODEL_PLACEHOLDER_M556`–`M559`, `M561`, and `M562`, tiered display overrides for `M561` / `M562`, and the `helium` API pricing rule in `sidecars/raw.js`.
-- **Fixed UI Misalignment & Click Reliability (Fixed in v0.4.2)**:
-  - Switched side-panel opening to sidebar search for `Context Meter` (excluding web search results), with automatic fallback to a standalone Edge App Mode docked window authenticated via single-use `127.0.0.1` tickets in remote host conversations.
-  - Raised top-bar BFS traversal limits, unified `DwmGetWindowAttribute` bounds, added Per-Monitor DPI V2 and multi-monitor work-area clamping, stabilized `Open Plugin Page` navigation, and updated `懸浮列：開` to high-contrast blue/white styling.
-- **4-Tab Architecture, Context Breakdown, Speed Comparison & Dual Themes (New in v1.0.0)**:
-  - Reorganized the side panel into 4 top-level tabs (`即時監控` / `用量統計` / `速度對比` / `外掛設定`) with lazy fetching and tab-scoped 30s polling; moved `[監控對話]` inside the top of `#contextCard`.
-  - Added collapsible `上下文組成拆解` (2 layers × 10 categories + 2 expandable child groups), reading `generatorMetadata.tokenBreakdown` and `messagePrompts` first, falling back to CJK/ASCII text estimation calibrated to total context tokens.
-  - Extracted standalone `統計週期` cards (`5h / 1d / 7d / 14d / 30d`) above both `用量統計` and `速度對比`; rendered uncached input in `用量統計` with a 40% white overlay over the model color (plain text sub-row), labeled USD costs explicitly, and added a `用量趨勢` weekly 2-hour-slot heatmap (`Token 用量 / 呼叫次數 / TTFT 延遲`; shows `資料過少，無法顯示` for `< 7d` windows).
-  - Added `速度對比` (median-based metrics, 4 output-length buckets, `byDate` with 7-day baseline deltas, `byRoute` separated strictly by `modelId`, and `byThinkingTier` highlighting median total/TTFT time with `n < 5` low-sample badges).
-  - Simplified the top capsule bar to 3 items (context ratio, overlay toggle, refresh), moved quota tracking selection to `外掛設定`, added a show/hide switch for the overlay context breakdown card, and replaced WPF `ComboBox` templates (and closed-state `ItemTemplate` binding) in `overlay.ps1` for true dark-mode dropdown rendering.
-  - **API Key Model IDs (`sidecars/raw.js`)**: Added `M461`–`M468` and `M37` display labels and updated `M669` (`Gemini Helium (Orchestrator)`).
-  - **Full i18n Support with Follow-App Default (`i18n/`, `sidecars/panel/i18n.mjs`)**: Added original `en`, `zh-TW`, and `zh-CN` locale catalogs aligned with official terminology; automatically reads Antigravity's `app_storage.json["agy.locale"]` (falling back to system locale). Added a `Language` switcher in Tab 4 (`English` / `繁體中文` / `简体中文` / `Follow App`) that updates both the side panel and Windows floating overlay (`Apply-OverlayLabels`) live.
-  - **Antigravity v2.43.1 Multilingual UIA & Stability Fixes (`overlay.ps1`)**: Added a trilingual `$uiaI18n` matcher table (including `Hyperlink` support for left-nav `Plugins`/`外掛程式`/`插件` and official side-panel/tab labels), bounded `Open Plugin Page` click targets to the main content area, fixed `Find-SearchContextMeterResult` `$matches` automatic-variable shadowing that caused spurious Edge fallbacks, and added `透過 Google 搜尋` exclusion matching.
+#### Live Monitoring & Context Diagnostics
+
+- **Context Window & 10-Category Breakdown**: Reads each model's compaction threshold (`compactLimit`) and upper bound (`maxTokens`) to compute real-time context utilization, uncached input (`inputTokens`), cache reads (`cacheReadTokens`), and cache hit rate, with pressure badges for `< 80k` (safe), `80k–140k` (warning), and `>= 140k` (reopen / compact recommended). Includes a collapsible Context Breakdown (4 base categories + 6 dynamic categories, with expandable child groups for `Tool Definitions` and `Tool Results`), prioritizing `generatorMetadata.tokenBreakdown` and `messagePrompts` and falling back to calibrated character-based estimation when unavailable.
+- **Speed Metrics & Recent Step Details**: Tracks latest per-step output speed (`TPS`), time to first token (`TTFT`), and weighted session average speed (`tpsOutputSum / tpsGenSecSum`, preventing short-step outliers from skewing the average), paired with a recent 12-step detail table and colored left accents separating Current Conversation from Account-Wide cards.
+- **Official Quota Pools & Synced Tracking**: Monitors 5-hour and weekly quota pools with reset countdowns, supporting pinned tracking from either the side panel or Settings (with auto-lowest tracking and graceful fallback), backed by a 60-second quota cache TTL and a 5-second manual refresh cooldown.
+- **Smart Conversation Following**: Automatically resolves the active conversation via explicit ID, window title matching, panel heartbeat, and running status, with instant conversation switching from the top of the Context Window card or the floating dropdown menu.
+
+#### Usage Analytics, Heatmap & Speed Comparison
+
+- **Cross-Conversation Model Distribution & API Cost Estimates**: Provides a standalone Time Range selector (`5h`, `1d`, `7d`, `14d`, `30d`) to aggregate calls, uncached input, cache reads, and output tokens across locally retained conversations sorted by total tokens. Highlights uncached input with a 40% white overlay over each model's bar color, caches parsed steps by `(lastModifiedTime, stepCount)` to minimize RPC load, and uses an independent model catalog (`sidecars/raw.js`, covering Gemini 4 / 3 / 2.5, Gemini Helium, Claude Opus / Sonnet, and API Key model fallbacks) to display API-equivalent `USD` estimates inline at the top-right and in the footer summary.
+- **Weekly Usage Trend Heatmap**: Displays a 7-day × 12-slot (Sun–Sat, 2-hour bins from `0` to `24`) heatmap under `Usage Stats`, switchable across `Token Usage`, `Calls`, and median `TTFT Latency`, synced with the selected time range (displays an insufficient-data notice for windows under 7 days).
+- **Median Speed Comparison**: Analyzes throughput and latency under `Speed Compare` using median metrics across 3 views: `By Date` (with today vs. 7-day baseline deltas), `By Route` (strictly keyed by `modelId`), and `By Thinking Tier`, filterable by 5 time windows and 4 output-length buckets (`All`, `Short <500`, `Med 500–2k`, `Long >2k`), with automatic low-sample badges when `n < 5`.
+
+#### Interactive Surfaces, i18n & Customization
+
+- **4-Tab Architecture & Low-Overhead Polling**: Organizes the native right auxiliary pane (`AUX_PANE`) into 4 top-level tabs (`Live Monitor`, `Usage Stats`, `Speed Compare`, `Settings`) with lazy data loading and tab-scoped 30-second polling, keeping the top capsule bar focused on context ratio, floating-bar toggle, and refresh.
+- **Windows Native Floating Overlay & Smart Panel Opening**: Renders a right-drag repositionable WPF capsule with persistent coordinates, Per-Monitor DPI V2 and multi-monitor work-area clamping, and automatic titlebar button alignment across sidebar toggles. Its dropdown offers core metrics, an optional standalone Context Breakdown card, one-click sidebar opening via search (compatible with both `Software Engineering` and `Knowledge Work` layouts and multilingual host UIs), automatic fallback to a standalone Edge App Mode docked window authenticated via single-use `127.0.0.1` tickets in remote host conversations, and region-bounded navigation to the plugin settings page.
+- **Independent Dual Themes & Live i18n**: Configures `Overlay Theme` and `Panel Theme` independently (`Light`, `Dark`, or `Follow App`, with dark-mode WPF `ComboBox` templates). Bundles `English`, `繁體中文`, and `简体中文` catalogs (`i18n/`), defaulting to Antigravity's `app_storage.json["agy.locale"]` (`Follow App`) and updating both the side panel and Windows floating overlay live on language changes.
+
+#### Local Read-Only RPC Core & Compliance Boundary
+
+- **Strict Loopback Guard & Read-Only Allowlist**: `sidecars/panel/metrics.mjs` enforces loopback-only endpoints (`127.0.0.1`, `localhost`, `::1`, `[::1]`) via `isStrictLoopbackAddress` and restricts calls to 5 read-only `language_server` Connect RPC methods (`GetUserStatus`, `GetAvailableModels`, `RetrieveUserQuotaSummary`, `GetAllCascadeTrajectories`, `GetCascadeTrajectory`).
+- **Zero-Modification Compliance**: Built strictly on the official Sidecar `AUX_PANE` interface and injected environment variables with zero `app.asar` patching, zero CDP injection, zero OAuth token extraction, and zero external network calls. See [CHANGELOG.md](CHANGELOG.md) for the complete version history.
 
 ### 1.2 Three-Tier User Interface
 

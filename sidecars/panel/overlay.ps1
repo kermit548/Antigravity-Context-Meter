@@ -379,7 +379,7 @@ $uiaI18n = ConvertFrom-Json @'
   "newTabPattern": "^(New Tab|Add Tab|Open New Tab|\u65b0\u589e\u5206\u9801|\u65b0\u5206\u9801|\u958b\u555f\u65b0\u5206\u9801|\u65b0\u5efa\u6a19\u7c64\u9801|\u65b0\u5efa\u6807\u7b7e\u9875|\u65b0\u6807\u7b7e\u9875|\u6253\u5f00\u65b0\u6807\u7b7e\u9875)$",
   "localSearchBoxPattern": "Search or enter a URL|Search for something to open|\u641c\u5c0b\u6216\u8f38\u5165\\s*URL|\u641c\u5c0b\u6216\u8f38\u5165\u7db2\u5740|\u641c\u5c0b\u8981\u958b\u555f\u7684\u5167\u5bb9|\u641c\u7d22\u6216\u8f93\u5165\\s*URL|\u641c\u7d22\u6216\u8f93\u5165\u7f51\u5740|\u641c\u7d22\u8981\u6253\u5f00\u7684\u5185\u5bb9",
   "remoteSearchBoxPattern": "Search tabs,\\s*files and more|\u641c\u5c0b\u5206\u9801[\u3001,]\\s*\u6a94\u6848|\u641c\u5c0b\u6a19\u7c64\u9801[\u3001,]\\s*\u6a94\u6848|\u641c\u7d22\u6807\u7b7e\u9875[\u3001,]\\s*\u6587\u4ef6",
-  "excludeSearchResultPattern": "Search Google|Google\\s*\u641c\u5c0b|Google\\s*\u641c\u7d22|\u4f7f\u7528\\s*Google\\s*\u641c\u5c0b|\u900f\u904e\\s*Google\\s*\u641c\u5c0b|\u5728\\s*Google\\s*\u4e0a?\u641c\u5c0b|\u4f7f\u7528\\s*Google\\s*\u641c\u7d22|\u901a\u8fc7\\s*Google\\s*\u641c\u7d22|\u5728\\s*Google\\s*\u4e2d?\u641c\u7d22|Close Context Meter|\u95dc\u9589\\s*Context Meter|\u5173\u95ed\\s*Context Meter"
+  "excludeSearchResultPattern": "Search Google|Google\\s*\u641c\u5c0b|Google\\s*\u641c\u7d22|\u4f7f\u7528\\s*Google\\s*\u641c\u5c0b|\u900f\u904e\\s*Google\\s*\u641c\u5c0b|\u5728\\s*Google\\s*\u4e0a?\u641c\u5c0b|\u4f7f\u7528\\s*Google\\s*\u641c\u7d22|\u901a\u8fc7\\s*Google\\s*\u641c\u7d22|\u5728\\s*Google\\s*\u4e2d?\u641c\u7d22|Close Context & Token Meter|\u95dc\u9589\\s*Context & Token Meter|\u5173\u95ed\\s*Context & Token Meter"
 }
 '@
 
@@ -1111,10 +1111,10 @@ if ($DryRun) {
   "newTabAltZhTw": "\u65b0\u5206\u9801",
   "newTabZhCn": "\u65b0\u5efa\u6807\u7b7e\u9875",
   "newTabAltZhCn": "\u65b0\u6807\u7b7e\u9875",
-  "exclGoogleZhTw": "\u4f7f\u7528 Google \u641c\u5c0b \"Context Meter\"",
-  "exclViaGoogleZhTw": "\u900f\u904e Google \u641c\u5c0b\u300cContext Meter\u300d",
-  "exclGoogleZhCn": "\u4f7f\u7528 Google \u641c\u7d22 \"Context Meter\"",
-  "exclCloseZhTw": "\u95dc\u9589 Context Meter",
+  "exclGoogleZhTw": "\u4f7f\u7528 Google \u641c\u5c0b \"Context & Token Meter\"",
+  "exclViaGoogleZhTw": "\u900f\u904e Google \u641c\u5c0b\u300cContext & Token Meter\u300d",
+  "exclGoogleZhCn": "\u4f7f\u7528 Google \u641c\u7d22 \"Context & Token Meter\"",
+  "exclCloseZhTw": "\u95dc\u9589 Context & Token Meter",
   "toggleSidebarZhTw": "\u5207\u63db\u5074\u908a\u6b04",
   "minZhTw": "\u6700\u5c0f\u5316",
   "restoreZhTw": "\u9084\u539f",
@@ -1151,7 +1151,7 @@ if ($DryRun) {
         @{ Pat = $uiaI18n.excludeSearchResultPattern; Val = $i18nSamples.exclGoogleZhTw; Label = 'exclGoogleZhTw' },
         @{ Pat = $uiaI18n.excludeSearchResultPattern; Val = $i18nSamples.exclViaGoogleZhTw; Label = 'exclViaGoogleZhTw' },
         @{ Pat = $uiaI18n.excludeSearchResultPattern; Val = $i18nSamples.exclGoogleZhCn; Label = 'exclGoogleZhCn' },
-        @{ Pat = $uiaI18n.excludeSearchResultPattern; Val = 'Search Google for Context Meter'; Label = 'exclGoogleEn' },
+        @{ Pat = $uiaI18n.excludeSearchResultPattern; Val = 'Search Google for Context & Token Meter'; Label = 'exclGoogleEn' },
         @{ Pat = $uiaI18n.excludeSearchResultPattern; Val = $i18nSamples.exclCloseZhTw; Label = 'exclCloseZhTw' }
     )) {
         if ($pair.Val -inotmatch $pair.Pat) {
@@ -1179,14 +1179,14 @@ if ($DryRun) {
     $anchorZhTwWinOnly = Resolve-TopBarAnchorLeftPx -Buttons $btnsZhTwWinOnly -Bounds $mockBounds -ScaleX 1.0
     if ($null -ne $anchorZhTwWinOnly) { throw "DryRun Resolve-TopBarAnchorLeftPx zh-TW win-only expected null, got $anchorZhTwWinOnly" }
     $mockSearchFound = New-Object System.Collections.ArrayList
-    foreach ($candName in @($i18nSamples.exclViaGoogleZhTw, 'Context Meter', 'Context & Token Meter extra')) {
+    foreach ($candName in @($i18nSamples.exclViaGoogleZhTw, 'Context & Token Meter', 'Context & Token Meter extra')) {
         if ($candName -imatch $uiaI18n.excludeSearchResultPattern) { continue }
-        if ($candName -inotmatch '^(Context Meter|Context & Token Meter)(\s|$)') { continue }
-        $rank = if ($candName -ieq 'Context Meter' -or $candName -ieq 'Context & Token Meter') { 0 } else { 1 }
+        if ($candName -inotmatch '^Context & Token Meter(\s|$)') { continue }
+        $rank = if ($candName -ieq 'Context & Token Meter') { 0 } else { 1 }
         [void]$mockSearchFound.Add([PSCustomObject]@{ Rank = $rank; Top = 163; Name = $candName })
     }
     $pickedSearch = ($mockSearchFound | Sort-Object -Property Rank, Top | Select-Object -First 1)
-    if ($mockSearchFound.Count -ne 2 -or $pickedSearch.Name -ne 'Context Meter') {
+    if ($mockSearchFound.Count -ne 2 -or $pickedSearch.Name -ne 'Context & Token Meter') {
         throw "DryRun search result ranking failed: count=$($mockSearchFound.Count) picked=$($pickedSearch.Name)"
     }
     $selfText = [System.IO.File]::ReadAllText($PSCommandPath, [System.Text.Encoding]::UTF8)
@@ -1738,7 +1738,7 @@ function Find-ContextMeterTarget {
         try {
             $cur = $el.Current
             $name = [string]$cur.Name
-            if (-not $name -or ($name -inotmatch '^(Context Meter|Context & Token Meter)(\b|$|\s)')) { continue }
+            if (-not $name -or ($name -inotmatch '^Context & Token Meter(\b|$|\s)')) { continue }
             $rect = Get-ValidElementRect -El $el
             if ($null -eq $rect) { continue }
             $ct = $cur.ControlType
@@ -2020,11 +2020,11 @@ function Find-SearchContextMeterResult {
             $name = ([string]$cur.Name).Trim()
             if (-not $name) { continue }
             if ($name -imatch $uiaI18n.excludeSearchResultPattern) { continue }
-            if ($name -inotmatch '^(Context Meter|Context & Token Meter)(\s|$)') { continue }
+            if ($name -inotmatch '^Context & Token Meter(\s|$)') { continue }
             $rect = Get-ValidElementRect -El $el
             if ($null -eq $rect) { continue }
             if (-not $entry.IsPopup -and $rect.Left -lt $minLeft) { continue }
-            $rank = if ($name -ieq 'Context Meter' -or $name -ieq 'Context & Token Meter') { 0 } else { 1 }
+            $rank = if ($name -ieq 'Context & Token Meter') { 0 } else { 1 }
             [void]$foundItems.Add([PSCustomObject]@{ Rank = $rank; Top = $rect.Top; Element = $el })
         } catch { }
     }
@@ -2261,7 +2261,7 @@ function Start-OpenContextMeterSequence {
                 return
             }
             $seq.searchEl = $sb.Element
-            [void](Set-UiaInputText -El $sb.Element -Text 'Context Meter')
+            [void](Set-UiaInputText -El $sb.Element -Text 'Context & Token Meter')
             $seq.retries = 0
             $seq.step = 'pickSearchResult'
             $s.Interval = [TimeSpan]::FromMilliseconds(260)

@@ -41,6 +41,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - `[目前 Context]` 改名為 `[上下文使用比例]`，移除 `[Context 詳情與歷史]`、`[即時請求明細]` 與懸浮列內額度追蹤下拉選單（移至側邊欄 `tab4`）。
   - 懸浮列新增獨立「上下文視窗組成拆解」資訊卡，並於 `tab4` 懸浮列操作區新增顯示／隱藏開關（預設顯示）。
 - **擴充單元測試與 DryRun 檢驗**：`metrics.test.mjs` 擴充至 `21` 項全數通過（新增三語 key 一致性、語系正規化、`app_storage.json` 偵測優先序、佔位符回退與 `buildOverlayLabels` 測試）；`overlay.ps1 -DryRun` 驗證新增具名元素、移除舊元件、雙主題自訂 `ComboBox` 畫刷、三語 UIA 正則、`Apply-OverlayLabels` 切換與 `$matches =` 防回歸斷言無例外。
+- **統一外掛顯示名稱為 `Context & Token Meter`**：同步更新側邊欄設定（`sidecars/panel/sidecar.json`）、懸浮列搜尋／比對與 `-DryRun` 樣本（`sidecars/panel/overlay.ps1`）以及說明文件（`Readme.md`、`Readme-EN.md`、`CHANGELOG.md`）。
 
 ### Fixed
 
@@ -53,7 +54,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - **修正功能錯位，導致點選失敗的問題（`sidecars/panel/overlay.ps1`、`main.mjs`、`app.js`、`metrics.mjs`）**：
-  - 改版側邊欄開啟流程：優先切換既有 `Context Meter` 分頁，其次透過 `New Tab`／`Toggle Side Panel`（`Ctrl+Shift+B`）開啟搜尋框並輸入 `Context Meter`（排除 `Search Google`），相容 `Software Engineering` 與 `Knowledge Work` 兩種 Layout 之本機對話與歡迎畫面。
+  - 改版側邊欄開啟流程：優先切換既有 `Context & Token Meter` 分頁，其次透過 `New Tab`／`Toggle Side Panel`（`Ctrl+Shift+B`）開啟搜尋框並輸入 `Context & Token Meter`（排除 `Search Google`），相容 `Software Engineering` 與 `Knowledge Work` 兩種 Layout 之本機對話與歡迎畫面。
   - 新增遠端對話自動降級：偵測到 `Search tabs, files and more` 或無法於右側欄命中外掛時，自動收合由腳本開啟之側邊欄，並經由 `127.0.0.1` 單次短效交換碼（`createStandaloneTicketStore`、`/api/standalone-ticket`、`/api/standalone-exchange`）啟動獨立 `--user-data-dir` 之 Edge App Mode 停靠視窗。
   - 修復浮動列頂部遮擋按鈕：調升頂部 BFS 深度上限（`12` → `24`）與節點上限（`220` → `500`），統一 `DwmGetWindowAttribute` 基準並加入冷啟動防呆，避免 `More actions` / `Toggle Overview Panel` 遭覆蓋。
   - 強化「開啟該外掛頁面」導覽穩定性（解決停在 `Marketplace` 誤點）：限定左側導覽列 `Plugins`、優先以 UIA Pattern 觸發、退回滑鼠點擊前驗證 `120 ms` 內位移 `<= 3 DIP`、確認 `Installed` 選取狀態，並支援以 `Search plugins...` 篩選卡片。
@@ -101,7 +102,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- 將懸浮選單「更多資訊（開啟 Context Meter）」調整為「在側邊欄開啟資訊面板」。
+- 將懸浮選單「更多資訊（開啟 Context & Token Meter）」調整為「在側邊欄開啟資訊面板」。
 - 更新 `plugin.json` 版本至 `0.3.0`，並同步更新 `Readme.md` 與 `Readme-EN.md` 功能說明。
 
 ## [0.2.0] - 2026-12-05
