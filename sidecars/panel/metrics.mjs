@@ -1164,6 +1164,82 @@ export function estimateModelCostUsd({ modelId = '', modelLabel = '', inputToken
   return Math.round(usd * 10000) / 10000;
 }
 
+export const HEATMAP_DAY_LABELS = Object.freeze(['週日', '週一', '週二', '週三', '週四', '週五', '週六']);
+export const HEATMAP_SLOT_LABELS = Object.freeze(
+  Array.from({ length: 12 }, (_, i) => {
+    const start = String(i * 2).padStart(2, '0');
+    const end = String(i * 2 + 2).padStart(2, '0');
+    return `${start}:00-${end}:00`;
+  })
+);
+
+export function aggregateUsageHeatmap(
+  conversationStepsList,
+  { cutoffMs, nowMs, tzOffsetMin = -new Date().getTimezoneOffset() } = {}
+) {
+  const buckets = Array.from({ length: 7 }, () =>
+    Array.from({ length: 12 }, () => ({ tokens: 0, calls: 0, ttftSecs: [] }))
+  );
+
+  for (const steps of conversationStepsList || []) {
+    for (const s of steps || []) {
+      if (!Number.isFinite(s?.ts) || s.ts < cutoffMs || s.ts > nowMs) continue;
+      const shifted = new Date(s.ts + tzOffsetMin * 60_000);
+      const day = shifted.getUTCDay();
+      const slot = Math.min(11, Math.floor(shifted.getUTCHours() / 2));
+      const cell = buckets[day][slot];
+      const stepTotal =
+        toFiniteNumber(s.inputTokens) +
+        toFiniteNumber(s.cacheReadTokens) +
+        toFiniteNumber(s.outputTokens);
+      cell.tokens += stepTotal;
+      cell.calls += 1;
+      if (Number.isFinite(s.ttftMs)) {
+        cell.ttftSecs.push(s.ttftMs / 1000);
+      }
+    }
+  }
+
+  let tokMin = Infinity;
+  let tokMax = 0;
+  let callMin = Infinity;
+  let callMax = 0;
+  let ttftMin = Infinity;
+  let ttftMax = -Infinity;
+
+  const matrix = buckets.map((row) =>
+    row.map((cell) => {
+      const medianTtftSec = roundOrNull(computeMedian(cell.ttftSecs), 2);
+      if (cell.calls > 0) {
+        if (cell.tokens < tokMin) tokMin = cell.tokens;
+        if (cell.tokens > tokMax) tokMax = cell.tokens;
+        if (cell.calls < callMin) callMin = cell.calls;
+        if (cell.calls > callMax) callMax = cell.calls;
+      }
+      if (medianTtftSec !== null) {
+        if (medianTtftSec < ttftMin) ttftMin = medianTtftSec;
+        if (medianTtftSec > ttftMax) ttftMax = medianTtftSec;
+      }
+      return {
+        tokens: Math.round(cell.tokens),
+        calls: cell.calls,
+        medianTtftSec,
+      };
+    })
+  );
+
+  return {
+    dayLabels: [...HEATMAP_DAY_LABELS],
+    slotLabels: [...HEATMAP_SLOT_LABELS],
+    matrix,
+    ranges: {
+      tokens: Number.isFinite(tokMin) ? { min: Math.round(tokMin), max: Math.round(tokMax) } : { min: 0, max: 0 },
+      calls: Number.isFinite(callMin) ? { min: callMin, max: callMax } : { min: 0, max: 0 },
+      ttftSec: Number.isFinite(ttftMin) ? { min: ttftMin, max: ttftMax } : { min: null, max: null },
+    },
+  };
+}
+
 /**
  * Aggregates cross-conversation token usage by model within [cutoffMs, nowMs], sorted descending.
  */
@@ -1518,11 +1594,16 @@ export function createTelemetryService({
       modelCatalog: quotaState.catalog,
     });
 
+    const hasEnoughPeriod = USAGE_WINDOWS_MS[winKey] >= USAGE_WINDOWS_MS['7d'];
+    const heatmap = hasEnoughPeriod ? aggregateUsageHeatmap(stepsLists, { cutoffMs, nowMs }) : null;
+
     const data = {
       window: winKey,
       fetchedAt: new Date(nowMs).toISOString(),
       cached: false,
       skippedConversations,
+      hasEnoughPeriod,
+      heatmap,
       ...agg,
     };
     usageCache.set(winKey, { fetchedAtMs: nowMs, data });

@@ -72,9 +72,9 @@ An official Google Antigravity Sidecar UI plugin (`context-meter`) that monitors
 - **4-Tab Architecture, Context Breakdown, Speed Comparison & Dual Themes (New in v1.0.0)**:
   - Reorganized the side panel into 4 top-level tabs (`即時監控` / `用量統計` / `速度對比` / `外掛設定`) with lazy fetching and tab-scoped 30s polling; moved `[監控對話]` inside the top of `#contextCard`.
   - Added collapsible `上下文組成拆解` (2 layers × 10 categories + 2 expandable child groups), reading `generatorMetadata.tokenBreakdown` and `messagePrompts` first, falling back to CJK/ASCII text estimation calibrated to total context tokens.
-  - Extracted the 5-window switcher (`5h / 1d / 7d / 14d / 30d`) to a dedicated row in `用量統計`, highlighted uncached input tokens in orange, and moved USD estimates to the top-right total/share line.
+  - Extracted standalone `統計週期` cards (`5h / 1d / 7d / 14d / 30d`) above both `用量統計` and `速度對比`; rendered uncached input in `用量統計` with a 40% white overlay over the model color (plain text sub-row), labeled USD costs explicitly, and added a `用量趨勢` weekly 2-hour-slot heatmap (`Token 用量 / 呼叫次數 / TTFT 延遲`; shows `資料過少，無法顯示` for `< 7d` windows).
   - Added `速度對比` (median-based metrics, 4 output-length buckets, `byDate` with 7-day baseline deltas, `byRoute` separated strictly by `modelId`, and `byThinkingTier` highlighting median total/TTFT time with `n < 5` low-sample badges).
-  - Added `外掛設定` with independent `light` / `dark` / `auto` theme controls (defaulting to `auto` for both overlay and panel), host `--background` luminance sync, and Windows `overlay.ps1` dark `ComboBox` brushes plus foreground titlebar luminance sampling.
+  - Simplified the top capsule bar to 3 items (context ratio, overlay toggle, refresh), moved quota tracking selection to `外掛設定`, added a show/hide switch for the overlay context breakdown card, and replaced WPF `ComboBox` templates in `overlay.ps1` for true dark-mode dropdown support.
 
 ### 1.2 Three-Tier User Interface
 
@@ -103,7 +103,7 @@ Antigravity-Context-Meter/
         ├── sidecar.json        # Sidecar AUX_PANE configuration
         ├── main.mjs            # Local Node.js HTTP server & Windows overlay launcher
         ├── metrics.mjs         # 127.0.0.1 RPC client & telemetry analyzer
-        ├── metrics.test.mjs    # 17 core unit tests
+        ├── metrics.test.mjs    # 19 core unit tests
         ├── index.html          # Side panel HTML
         ├── styles.css          # Side panel styles
         ├── app.js              # Frontend polling & rendering logic
@@ -136,7 +136,7 @@ Please install this repository (https://github.com/kermit548/Antigravity-Context
   node --test sidecars/panel/metrics.test.mjs
   powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File sidecars/panel/overlay.ps1 -DryRun
   ```
-  Expected result: all `17` unit tests pass, and `-DryRun` outputs `OVERLAY_DRYRUN_OK`.
+  Expected result: all `19` unit tests pass, and `-DryRun` outputs `OVERLAY_DRYRUN_OK`.
 - **Enable the Plugin**: Instruct the user to enable **Context & Token Meter** in Antigravity under **Plugins > Installed** (if already enabled, toggle it off and back on, or restart Antigravity, to reload the sidecar process).
 
 ---

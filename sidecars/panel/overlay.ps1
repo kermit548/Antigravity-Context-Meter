@@ -336,12 +336,13 @@ if (-not ([System.Management.Automation.PSTypeName]'CmWin32').Type) {
 $labels = ConvertFrom-Json @'
 {
   "quota": "\u6a21\u578b\u984d\u5ea6",
-  "ctx": "\u76ee\u524d Context",
-  "ctxHist": "Context \u8a73\u60c5\u8207\u6b77\u53f2",
+  "ctx": "\u4e0a\u4e0b\u6587\u4f7f\u7528\u6bd4\u4f8b",
+  "breakdownTitle": "\u4e0a\u4e0b\u6587\u8996\u7a97\u7d44\u6210\u62c6\u89e3",
+  "baseLabel": "\u5e95\u5ea7",
+  "dynLabel": "\u52d5\u614b",
   "speed": "\u8f38\u51fa\u901f\u5ea6\u5c0d\u6bd4",
   "tokens": "Token \u7d2f\u8a08\u7528\u91cf",
   "cache": "\u5feb\u53d6\u547d\u4e2d\u7387",
-  "steps": "\u5373\u6642\u8acb\u6c42\u660e\u7d30",
   "moreInfo": "\u5728\u5074\u908a\u6b04\u958b\u555f\u8cc7\u8a0a\u9762\u677f",
   "refresh": "\u91cd\u65b0\u6574\u7406\uff08\u5c0d\u8a71\uff0b\u984d\u5ea6\uff09",
   "hideBar": "\u96b1\u85cf\u61f8\u6d6e\u5217",
@@ -596,24 +597,82 @@ $menuXaml = @'
     <SolidColorBrush x:Key="CmComboBgBrush" Color="#F8FAFC"/>
     <SolidColorBrush x:Key="CmComboFgBrush" Color="#0F172A"/>
     <SolidColorBrush x:Key="CmComboBorderBrush" Color="#CBD5E1"/>
-    <SolidColorBrush x:Key="{x:Static SystemColors.WindowBrushKey}" Color="#FFFFFF"/>
-    <SolidColorBrush x:Key="{x:Static SystemColors.WindowTextBrushKey}" Color="#0F172A"/>
-    <SolidColorBrush x:Key="{x:Static SystemColors.HighlightBrushKey}" Color="#DBEAFE"/>
-    <SolidColorBrush x:Key="{x:Static SystemColors.HighlightTextBrushKey}" Color="#1E3A8A"/>
-    <SolidColorBrush x:Key="{x:Static SystemColors.ControlBrushKey}" Color="#F8FAFC"/>
-    <SolidColorBrush x:Key="{x:Static SystemColors.ControlTextBrushKey}" Color="#0F172A"/>
+    <SolidColorBrush x:Key="CmComboArrowBrush" Color="#475569"/>
+    <SolidColorBrush x:Key="CmComboDropBgBrush" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="CmComboItemHoverBrush" Color="#E2E8F0"/>
+    <SolidColorBrush x:Key="CmComboItemSelectedBrush" Color="#DBEAFE"/>
+    <Style TargetType="{x:Type ComboBoxItem}">
+      <Setter Property="Foreground" Value="{DynamicResource CmComboFgBrush}"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Padding" Value="6,4"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="{x:Type ComboBoxItem}">
+            <Border x:Name="ItemBorder" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}" CornerRadius="4" Margin="2,1">
+              <ContentPresenter TextElement.Foreground="{DynamicResource CmComboFgBrush}" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsSelected" Value="True">
+                <Setter TargetName="ItemBorder" Property="Background" Value="{DynamicResource CmComboItemSelectedBrush}"/>
+              </Trigger>
+              <Trigger Property="IsHighlighted" Value="True">
+                <Setter TargetName="ItemBorder" Property="Background" Value="{DynamicResource CmComboItemHoverBrush}"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
     <Style TargetType="{x:Type ComboBox}">
       <Setter Property="Foreground" Value="{DynamicResource CmComboFgBrush}"/>
       <Setter Property="Background" Value="{DynamicResource CmComboBgBrush}"/>
       <Setter Property="BorderBrush" Value="{DynamicResource CmComboBorderBrush}"/>
-    </Style>
-    <Style TargetType="{x:Type ComboBoxItem}">
-      <Setter Property="Foreground" Value="{DynamicResource CmComboFgBrush}"/>
-      <Setter Property="Background" Value="{DynamicResource {x:Static SystemColors.WindowBrushKey}}"/>
+      <Setter Property="SnapsToDevicePixels" Value="True"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="{x:Type ComboBox}">
+            <Grid>
+              <ToggleButton x:Name="ToggleButton" Focusable="False" ClickMode="Press"
+                            IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                <ToggleButton.Template>
+                  <ControlTemplate TargetType="{x:Type ToggleButton}">
+                    <Border Background="{DynamicResource CmComboBgBrush}" BorderBrush="{DynamicResource CmComboBorderBrush}"
+                            BorderThickness="1" CornerRadius="6">
+                      <Grid>
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="*"/>
+                          <ColumnDefinition Width="22"/>
+                        </Grid.ColumnDefinitions>
+                        <Path Grid.Column="1" Data="M 0 0 L 4 4 L 8 0 Z" Fill="{DynamicResource CmComboArrowBrush}"
+                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                      </Grid>
+                    </Border>
+                  </ControlTemplate>
+                </ToggleButton.Template>
+              </ToggleButton>
+              <ContentPresenter x:Name="ContentSite" IsHitTestVisible="False"
+                                Content="{TemplateBinding SelectionBoxItem}"
+                                ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                Margin="8,4,24,4" VerticalAlignment="Center" HorizontalAlignment="Left"
+                                TextElement.Foreground="{DynamicResource CmComboFgBrush}"/>
+              <Popup x:Name="Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}"
+                     AllowsTransparency="True" Focusable="False" PopupAnimation="Fade">
+                <Border Background="{DynamicResource CmComboDropBgBrush}" BorderBrush="{DynamicResource CmComboBorderBrush}"
+                        BorderThickness="1" CornerRadius="6" Margin="0,2,0,0"
+                        MinWidth="{TemplateBinding ActualWidth}" MaxHeight="260">
+                  <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Contained"/>
+                  </ScrollViewer>
+                </Border>
+              </Popup>
+            </Grid>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
     </Style>
   </Window.Resources>
   <Border x:Name="MenuRoot" CornerRadius="12" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1"
-          Width="256" Padding="8" Margin="6">
+          Width="260" Padding="8" Margin="6">
     <Border.Effect>
       <DropShadowEffect Color="#000000" BlurRadius="16" ShadowDepth="3" Opacity="0.18"/>
     </Border.Effect>
@@ -628,8 +687,6 @@ $menuXaml = @'
             <TextBlock x:Name="LblQuota" FontSize="11.5" Foreground="#334155"/>
             <TextBlock x:Name="ValQuota" Grid.Column="1" Text="--" FontSize="11.5" FontWeight="SemiBold" Foreground="#0F172A"/>
           </Grid>
-          <ComboBox x:Name="MenuQuotaCombo" DisplayMemberPath="Label" SelectedValuePath="Id"
-                    FontSize="10.5" Margin="4,0,4,4" Padding="6,2"/>
           <Border x:Name="MenuCtxHighlight" Background="#E2E8F0" CornerRadius="6" Padding="4,3" Margin="0,1">
             <Grid>
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -637,11 +694,6 @@ $menuXaml = @'
               <TextBlock x:Name="ValCtx" Grid.Column="1" Text="--" FontSize="11.5" FontWeight="Bold" Foreground="#0F172A"/>
             </Grid>
           </Border>
-          <Grid Margin="4,3">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-            <TextBlock x:Name="LblCtxHist" FontSize="11.5" Foreground="#334155"/>
-            <TextBlock x:Name="ValCtxHist" Grid.Column="1" Text="--" FontSize="11.5" FontWeight="SemiBold" Foreground="#0F172A"/>
-          </Grid>
           <Grid Margin="4,3">
             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
             <TextBlock x:Name="LblSpeed" FontSize="11.5" Foreground="#334155"/>
@@ -657,11 +709,27 @@ $menuXaml = @'
             <TextBlock x:Name="LblCache" FontSize="11.5" Foreground="#334155"/>
             <TextBlock x:Name="ValCache" Grid.Column="1" Text="--" FontSize="11.5" FontWeight="SemiBold" Foreground="#0F172A"/>
           </Grid>
-          <Grid Margin="4,3">
+        </StackPanel>
+      </Border>
+      <Border x:Name="MenuBreakdownCard" Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1"
+              CornerRadius="8" Padding="7,6" Margin="0,6,0,0" Visibility="Visible">
+        <StackPanel>
+          <Grid Margin="0,0,0,4">
             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-            <TextBlock x:Name="LblSteps" FontSize="11.5" Foreground="#334155"/>
-            <TextBlock x:Name="ValSteps" Grid.Column="1" Text="--" FontSize="11.5" FontWeight="SemiBold" Foreground="#0F172A"/>
+            <TextBlock x:Name="LblBreakdownTitle" FontSize="11" FontWeight="SemiBold" Foreground="#0F172A"/>
+            <TextBlock x:Name="ValBreakdownSummary" Grid.Column="1" Text="--" FontSize="9.5" Foreground="#64748B" VerticalAlignment="Center"/>
           </Grid>
+          <Border CornerRadius="3" Height="6" ClipToBounds="True" Margin="0,0,0,5" Background="#E2E8F0" x:Name="BdRatioTrack">
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="BdBaseCol" Width="1*"/>
+                <ColumnDefinition x:Name="BdDynCol" Width="1*"/>
+              </Grid.ColumnDefinitions>
+              <Border Grid.Column="0" Background="#4F46E5" x:Name="BdBaseBar"/>
+              <Border Grid.Column="1" Background="#0284C7" x:Name="BdDynBar"/>
+            </Grid>
+          </Border>
+          <StackPanel x:Name="MenuBreakdownList"/>
         </StackPanel>
       </Border>
       <Separator x:Name="MenuSeparator" Margin="2,8,2,6" Background="#E2E8F0"/>
@@ -685,11 +753,10 @@ $menuWin = [System.Windows.Markup.XamlReader]::Parse($menuXaml)
 
 $menuWin.FindName('LblQuota').Text = $labels.quota
 $menuWin.FindName('LblCtx').Text = $labels.ctx
-$menuWin.FindName('LblCtxHist').Text = $labels.ctxHist
+$menuWin.FindName('LblBreakdownTitle').Text = $labels.breakdownTitle
 $menuWin.FindName('LblSpeed').Text = $labels.speed
 $menuWin.FindName('LblTokens').Text = $labels.tokens
 $menuWin.FindName('LblCache').Text = $labels.cache
-$menuWin.FindName('LblSteps').Text = $labels.steps
 $capsuleWin.FindName('CapsuleRoot').ToolTip = $labels.capsuleTooltip
 $menuWin.FindName('BtnMoreInfo').Content = $labels.moreInfo
 $menuWin.FindName('BtnRefresh').Content = $labels.refresh
@@ -734,12 +801,19 @@ function Apply-OverlayTheme {
         $menuWin.FindName('MenuModelHeader').Foreground = New-HexBrush '#94A3B8'
         $menuWin.FindName('MenuStatsBox').Background = New-HexBrush '#1F2430'
         $menuWin.FindName('MenuCtxHighlight').Background = New-HexBrush '#2B3344'
+        $menuWin.FindName('MenuBreakdownCard').Background = New-HexBrush '#1F2430'
+        $menuWin.FindName('MenuBreakdownCard').BorderBrush = New-HexBrush '#2B3344'
+        $menuWin.FindName('LblBreakdownTitle').Foreground = New-HexBrush '#F8FAFC'
+        $menuWin.FindName('ValBreakdownSummary').Foreground = New-HexBrush '#94A3B8'
+        $menuWin.FindName('BdRatioTrack').Background = New-HexBrush '#334155'
+        $menuWin.FindName('BdBaseBar').Background = New-HexBrush '#6366F1'
+        $menuWin.FindName('BdDynBar').Background = New-HexBrush '#0EA5E9'
         $menuWin.FindName('MenuSeparator').Background = New-HexBrush '#2B3344'
-        foreach ($lbl in @('LblQuota','LblCtxHist','LblSpeed','LblTokens','LblCache','LblSteps')) {
+        foreach ($lbl in @('LblQuota','LblSpeed','LblTokens','LblCache')) {
             $menuWin.FindName($lbl).Foreground = New-HexBrush '#CBD5E1'
         }
         $menuWin.FindName('LblCtx').Foreground = New-HexBrush '#F8FAFC'
-        foreach ($val in @('ValQuota','ValCtx','ValCtxHist','ValSpeed','ValTokens','ValCache','ValSteps')) {
+        foreach ($val in @('ValQuota','ValCtx','ValSpeed','ValTokens','ValCache')) {
             $menuWin.FindName($val).Foreground = New-HexBrush '#F8FAFC'
         }
         $menuWin.FindName('BtnMoreInfo').Background = New-HexBrush '#1E3A5F'
@@ -748,15 +822,13 @@ function Apply-OverlayTheme {
         $menuWin.FindName('BtnHide').Foreground = New-HexBrush '#94A3B8'
         $menuWin.FindName('BtnPluginPage').Foreground = New-HexBrush '#94A3B8'
 
-        $menuWin.Resources[[System.Windows.SystemColors]::WindowBrushKey] = New-HexBrush '#1F2430'
-        $menuWin.Resources[[System.Windows.SystemColors]::WindowTextBrushKey] = New-HexBrush '#F1F5F9'
-        $menuWin.Resources[[System.Windows.SystemColors]::HighlightBrushKey] = New-HexBrush '#2563EB'
-        $menuWin.Resources[[System.Windows.SystemColors]::HighlightTextBrushKey] = New-HexBrush '#FFFFFF'
-        $menuWin.Resources[[System.Windows.SystemColors]::ControlBrushKey] = New-HexBrush '#2B3344'
-        $menuWin.Resources[[System.Windows.SystemColors]::ControlTextBrushKey] = New-HexBrush '#F1F5F9'
         $menuWin.Resources['CmComboBgBrush'] = New-HexBrush '#2B3344'
         $menuWin.Resources['CmComboFgBrush'] = New-HexBrush '#F1F5F9'
         $menuWin.Resources['CmComboBorderBrush'] = New-HexBrush '#475569'
+        $menuWin.Resources['CmComboArrowBrush'] = New-HexBrush '#CBD5E1'
+        $menuWin.Resources['CmComboDropBgBrush'] = New-HexBrush '#1F2430'
+        $menuWin.Resources['CmComboItemHoverBrush'] = New-HexBrush '#334155'
+        $menuWin.Resources['CmComboItemSelectedBrush'] = New-HexBrush '#1D4ED8'
     } else {
         $capsuleWin.FindName('CapsuleRoot').Background = New-HexBrush '#F6FFFFFF'
         $capsuleWin.FindName('CapsuleRoot').BorderBrush = New-HexBrush '#D8DEE9'
@@ -776,12 +848,19 @@ function Apply-OverlayTheme {
         $menuWin.FindName('MenuModelHeader').Foreground = New-HexBrush '#64748B'
         $menuWin.FindName('MenuStatsBox').Background = New-HexBrush '#F8FAFC'
         $menuWin.FindName('MenuCtxHighlight').Background = New-HexBrush '#E2E8F0'
+        $menuWin.FindName('MenuBreakdownCard').Background = New-HexBrush '#F8FAFC'
+        $menuWin.FindName('MenuBreakdownCard').BorderBrush = New-HexBrush '#E2E8F0'
+        $menuWin.FindName('LblBreakdownTitle').Foreground = New-HexBrush '#0F172A'
+        $menuWin.FindName('ValBreakdownSummary').Foreground = New-HexBrush '#64748B'
+        $menuWin.FindName('BdRatioTrack').Background = New-HexBrush '#E2E8F0'
+        $menuWin.FindName('BdBaseBar').Background = New-HexBrush '#4F46E5'
+        $menuWin.FindName('BdDynBar').Background = New-HexBrush '#0284C7'
         $menuWin.FindName('MenuSeparator').Background = New-HexBrush '#E2E8F0'
-        foreach ($lbl in @('LblQuota','LblCtxHist','LblSpeed','LblTokens','LblCache','LblSteps')) {
+        foreach ($lbl in @('LblQuota','LblSpeed','LblTokens','LblCache')) {
             $menuWin.FindName($lbl).Foreground = New-HexBrush '#334155'
         }
         $menuWin.FindName('LblCtx').Foreground = New-HexBrush '#0F172A'
-        foreach ($val in @('ValQuota','ValCtx','ValCtxHist','ValSpeed','ValTokens','ValCache','ValSteps')) {
+        foreach ($val in @('ValQuota','ValCtx','ValSpeed','ValTokens','ValCache')) {
             $menuWin.FindName($val).Foreground = New-HexBrush '#0F172A'
         }
         $menuWin.FindName('BtnMoreInfo').Background = New-HexBrush '#EEF2FF'
@@ -790,15 +869,13 @@ function Apply-OverlayTheme {
         $menuWin.FindName('BtnHide').Foreground = New-HexBrush '#64748B'
         $menuWin.FindName('BtnPluginPage').Foreground = New-HexBrush '#64748B'
 
-        $menuWin.Resources[[System.Windows.SystemColors]::WindowBrushKey] = New-HexBrush '#FFFFFF'
-        $menuWin.Resources[[System.Windows.SystemColors]::WindowTextBrushKey] = New-HexBrush '#0F172A'
-        $menuWin.Resources[[System.Windows.SystemColors]::HighlightBrushKey] = New-HexBrush '#DBEAFE'
-        $menuWin.Resources[[System.Windows.SystemColors]::HighlightTextBrushKey] = New-HexBrush '#1E3A8A'
-        $menuWin.Resources[[System.Windows.SystemColors]::ControlBrushKey] = New-HexBrush '#F8FAFC'
-        $menuWin.Resources[[System.Windows.SystemColors]::ControlTextBrushKey] = New-HexBrush '#0F172A'
         $menuWin.Resources['CmComboBgBrush'] = New-HexBrush '#F8FAFC'
         $menuWin.Resources['CmComboFgBrush'] = New-HexBrush '#0F172A'
         $menuWin.Resources['CmComboBorderBrush'] = New-HexBrush '#CBD5E1'
+        $menuWin.Resources['CmComboArrowBrush'] = New-HexBrush '#475569'
+        $menuWin.Resources['CmComboDropBgBrush'] = New-HexBrush '#FFFFFF'
+        $menuWin.Resources['CmComboItemHoverBrush'] = New-HexBrush '#E2E8F0'
+        $menuWin.Resources['CmComboItemSelectedBrush'] = New-HexBrush '#DBEAFE'
     }
     if ($state -and $state.ContainsKey('appliedTheme')) {
         $state.appliedTheme = if ($isDark) { 'dark' } else { 'light' }
@@ -931,13 +1008,23 @@ if ($DryRun) {
             throw "DryRun capsule named element missing: $n"
         }
     }
-    foreach ($n in @('MenuRoot', 'MenuStatsBox', 'MenuCtxHighlight', 'MenuSeparator')) {
+    foreach ($n in @('MenuRoot', 'MenuStatsBox', 'MenuCtxHighlight', 'MenuBreakdownCard', 'MenuBreakdownList', 'BdBaseCol', 'BdDynCol', 'MenuSeparator')) {
         if (-not $menuWin.FindName($n)) {
             throw "DryRun menu named element missing: $n"
         }
     }
+    foreach ($removed in @('MenuQuotaCombo', 'LblCtxHist', 'ValCtxHist', 'LblSteps', 'ValSteps')) {
+        if ($null -ne $menuWin.FindName($removed)) {
+            throw "DryRun removed menu element still exists: $removed"
+        }
+    }
     Apply-OverlayTheme -Theme 'light'
     Apply-OverlayTheme -Theme 'dark'
+    foreach ($rk in @('CmComboBgBrush','CmComboFgBrush','CmComboBorderBrush','CmComboArrowBrush','CmComboDropBgBrush','CmComboItemHoverBrush','CmComboItemSelectedBrush')) {
+        if (-not $menuWin.Resources[$rk]) {
+            throw "DryRun resource missing: $rk"
+        }
+    }
     Write-Output "OVERLAY_DRYRUN_OK"
     exit 0
 }
@@ -991,6 +1078,7 @@ $state = @{
     openSeq = $null
     standaloneProc = $null
     overlayThemePref = 'auto'
+    showContextBreakdown = $true
     detectedAppTheme = ''
     appliedTheme = ''
     lastCtxStatusLevel = 'safe'
@@ -1081,6 +1169,91 @@ function Update-MenuPosition {
     $menuWin.Top = $capsuleWin.Top + $capsuleWin.ActualHeight + 2
 }
 
+$script:bdDarkColors = @{
+    systemPrompt = '#60A5FA'; toolDefs = '#818CF8'; userRules = '#A78BFA'; skills = '#22D3EE'
+    compactionSummary = '#FBBF24'; userMessages = '#34D399'; assistantReplies = '#38BDF8'
+    thinking = '#C084FC'; toolResults = '#F97316'; subagentAndNotices = '#F472B6'
+}
+$script:bdLightColors = @{
+    systemPrompt = '#2563EB'; toolDefs = '#4F46E5'; userRules = '#7C3AED'; skills = '#0891B2'
+    compactionSummary = '#D97706'; userMessages = '#059669'; assistantReplies = '#0284C7'
+    thinking = '#9333EA'; toolResults = '#EA580C'; subagentAndNotices = '#DB2777'
+}
+
+function Update-OverlayBreakdownCard {
+    param($breakdown, [bool]$ShowCard)
+    $card = $menuWin.FindName('MenuBreakdownCard')
+    if (-not $card) { return }
+    if (-not $ShowCard) {
+        $card.Visibility = [System.Windows.Visibility]::Collapsed
+        return
+    }
+    $card.Visibility = [System.Windows.Visibility]::Visible
+    $basePct = if ($breakdown -and $null -ne $breakdown.basePct) { [double]$breakdown.basePct } else { 0.0 }
+    $dynPct = if ($breakdown -and $null -ne $breakdown.dynamicPct) { [double]$breakdown.dynamicPct } else { 0.0 }
+    $menuWin.FindName('ValBreakdownSummary').Text = "$($labels.baseLabel) $basePct% · $($labels.dynLabel) $dynPct%"
+    $baseCol = $menuWin.FindName('BdBaseCol')
+    $dynCol = $menuWin.FindName('BdDynCol')
+    $bWeight = if ($basePct -gt 0 -or $dynPct -gt 0) { [Math]::Max(0.01, $basePct) } else { 1.0 }
+    $dWeight = if ($basePct -gt 0 -or $dynPct -gt 0) { [Math]::Max(0.01, $dynPct) } else { 1.0 }
+    $baseCol.Width = New-Object System.Windows.GridLength($bWeight, [System.Windows.GridUnitType]::Star)
+    $dynCol.Width = New-Object System.Windows.GridLength($dWeight, [System.Windows.GridUnitType]::Star)
+
+    $list = $menuWin.FindName('MenuBreakdownList')
+    $list.Children.Clear()
+    $isDark = ($state.appliedTheme -eq 'dark')
+    $palette = if ($isDark) { $script:bdDarkColors } else { $script:bdLightColors }
+    $fgHex = if ($isDark) { '#E2E8F0' } else { '#334155' }
+    $mutedHex = if ($isDark) { '#94A3B8' } else { '#64748B' }
+    $fgBrush = New-HexBrush $fgHex
+    $mutedBrush = New-HexBrush $mutedHex
+
+    foreach ($cat in @($breakdown.categories)) {
+        if (-not $cat) { continue }
+        $row = New-Object System.Windows.Controls.Grid
+        $row.Margin = New-Object System.Windows.Thickness(0, 1, 0, 1)
+        $c0 = New-Object System.Windows.Controls.ColumnDefinition; $c0.Width = [System.Windows.GridLength]::Auto
+        $c1 = New-Object System.Windows.Controls.ColumnDefinition; $c1.Width = New-Object System.Windows.GridLength(1, [System.Windows.GridUnitType]::Star)
+        $c2 = New-Object System.Windows.Controls.ColumnDefinition; $c2.Width = [System.Windows.GridLength]::Auto
+        [void]$row.ColumnDefinitions.Add($c0)
+        [void]$row.ColumnDefinitions.Add($c1)
+        [void]$row.ColumnDefinitions.Add($c2)
+
+        $key = [string]$cat.key
+        $dotColor = if ($palette.ContainsKey($key)) { $palette[$key] } else { '#3B82F6' }
+        $dot = New-Object System.Windows.Shapes.Ellipse
+        $dot.Width = 5; $dot.Height = 5
+        $dot.Fill = New-HexBrush $dotColor
+        $dot.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+        $dot.Margin = New-Object System.Windows.Thickness(0, 0, 5, 0)
+        [System.Windows.Controls.Grid]::SetColumn($dot, 0)
+        [void]$row.Children.Add($dot)
+
+        $nameTb = New-Object System.Windows.Controls.TextBlock
+        $nameTb.Text = [string]$cat.label
+        $nameTb.FontSize = 10
+        $nameTb.Foreground = $fgBrush
+        $nameTb.TextTrimming = [System.Windows.TextTrimming]::CharacterEllipsis
+        [System.Windows.Controls.Grid]::SetColumn($nameTb, 1)
+        [void]$row.Children.Add($nameTb)
+
+        $valTb = New-Object System.Windows.Controls.TextBlock
+        $valTb.FontSize = 10
+        $valTb.Foreground = $mutedBrush
+        $valTb.Margin = New-Object System.Windows.Thickness(6, 0, 0, 0)
+        if ($cat.unavailable) {
+            $valTb.Text = '--'
+        } else {
+            $tokStr = Format-CompactTokens -Num ([double]$cat.tokens)
+            $valTb.Text = "$tokStr ($($cat.pct)%)"
+        }
+        [System.Windows.Controls.Grid]::SetColumn($valTb, 2)
+        [void]$row.Children.Add($valTb)
+
+        [void]$list.Children.Add($row)
+    }
+}
+
 function Update-UiFromSnapshot {
     param($snap)
     if (-not $snap) { return }
@@ -1089,6 +1262,9 @@ function Update-UiFromSnapshot {
         if ($ov -in @('light', 'dark', 'auto')) {
             $state.overlayThemePref = $ov
         }
+    }
+    if ($snap.overlayOptions -and $null -ne $snap.overlayOptions.showContextBreakdown) {
+        $state.showContextBreakdown = [bool]$snap.overlayOptions.showContextBreakdown
     }
     if ($null -ne $snap.detectedAppTheme) {
         $det = [string]$snap.detectedAppTheme
@@ -1138,34 +1314,12 @@ function Update-UiFromSnapshot {
     $activeTitle = if ($snap.activeConversation -and $snap.activeConversation.title) { $snap.activeConversation.title } else { '' }
     $menuWin.FindName('MenuModelHeader').Text = "$($latest.modelLabel) · $(Format-CompactTokens -Num ([double]($latest.contextTokens))) / $(Format-CompactTokens -Num ([double]($latest.budgetTokens)))"
     $menuWin.FindName('ValCtx').Text = "$cPct%"
-    $menuWin.FindName('ValCtxHist').Text = "$($totals.stepCount) $($labels.rounds)"
     $menuWin.FindName('ValSpeed').Text = $tpsVal
     $menuWin.FindName('ValTokens').Text = $totCompact
     $menuWin.FindName('ValCache').Text = "$($latest.cacheHitPct)%"
-    $menuWin.FindName('ValSteps').Text = "$($totals.stepCount)"
 
-    $quotaCombo = $menuWin.FindName('MenuQuotaCombo')
-    if (-not $quotaCombo.IsDropDownOpen) {
-        $state.updatingQuotaCombo = $true
-        try {
-            $autoPctText = if ($null -ne $quota.tightestRemainingPct) { " ($($quota.tightestRemainingPct)%)" } else { '' }
-            $qItems = @([PSCustomObject]@{ Id = ''; Label = "$($labels.autoQuota)$autoPctText" })
-            foreach ($g in @($quota.groups)) {
-                $gName = [string]$g.displayName
-                foreach ($b in @($g.buckets)) {
-                    $bId = [string]$b.bucketId
-                    if (-not $bId) { continue }
-                    $bWin = if ($b.window -eq 'weekly') { '7d' } elseif ($b.window -eq '5h') { '5h' } else { [string]$b.displayName }
-                    $bPct = if ($null -ne $b.remainingPct) { " ($($b.remainingPct)%)" } else { '' }
-                    $qItems += [PSCustomObject]@{ Id = $bId; Label = "$gName · $bWin$bPct" }
-                }
-            }
-            $quotaCombo.ItemsSource = $qItems
-            $quotaCombo.SelectedValue = if ($quota.trackedBucketId) { [string]$quota.trackedBucketId } else { '' }
-        } finally {
-            $state.updatingQuotaCombo = $false
-        }
-    }
+    $showBd = if ($state.ContainsKey('showContextBreakdown')) { [bool]$state.showContextBreakdown } else { $true }
+    Update-OverlayBreakdownCard -breakdown $snap.telemetry.contextBreakdown -ShowCard $showBd
 
     $combo = $menuWin.FindName('MenuConvCombo')
     if (-not $combo.IsDropDownOpen) {
@@ -1246,26 +1400,10 @@ $capsuleWin.Add_MouseRightButtonUp({
 })
 
 $menuWin.Add_Deactivated({
-    if ($menuWin.FindName('MenuConvCombo').IsDropDownOpen -or $menuWin.FindName('MenuQuotaCombo').IsDropDownOpen) { return }
+    if ($menuWin.FindName('MenuConvCombo').IsDropDownOpen) { return }
     if (([DateTime]::UtcNow - $state.lastHoverClick).TotalMilliseconds -gt 250) {
         $menuWin.Hide()
     }
-})
-
-$menuWin.FindName('MenuQuotaCombo').Add_SelectionChanged({
-    if ($state.updatingQuotaCombo) { return }
-    $sel = $menuWin.FindName('MenuQuotaCombo').SelectedValue
-    $bucketId = if ($null -eq $sel) { '' } else { [string]$sel }
-    try {
-        $req = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Post, "$sidecarUrl/api/tracked-quota")
-        if ($sidecarToken) {
-            [void]$req.Headers.TryAddWithoutValidation('x-sidecar-token', $sidecarToken)
-        }
-        $payload = @{ bucketId = $bucketId } | ConvertTo-Json -Compress
-        $req.Content = New-Object System.Net.Http.StringContent($payload, [System.Text.Encoding]::UTF8, 'application/json')
-        [void]$httpClient.SendAsync($req).GetAwaiter().GetResult()
-    } catch { }
-    Request-Snapshot -ForceQuota $false
 })
 
 $menuWin.FindName('MenuConvCombo').Add_SelectionChanged({

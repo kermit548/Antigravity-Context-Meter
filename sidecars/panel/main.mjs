@@ -17,6 +17,7 @@ function readAsset(filename) {
 
 const DEFAULT_OVERLAY_POSITION = { mode: 'auto', rightMargin: 244, topOffset: 4 };
 const DEFAULT_UI_THEME = { overlay: 'auto', panel: 'auto' };
+const DEFAULT_OVERLAY_OPTIONS = { showContextBreakdown: true };
 
 function normalizeThemeMode(val) {
   return val === 'light' || val === 'dark' || val === 'auto' ? val : 'auto';
@@ -26,6 +27,12 @@ function normalizeUiTheme(raw) {
   return {
     overlay: normalizeThemeMode(raw?.overlay),
     panel: normalizeThemeMode(raw?.panel),
+  };
+}
+
+function normalizeOverlayOptions(raw) {
+  return {
+    showContextBreakdown: raw?.showContextBreakdown !== false,
   };
 }
 
@@ -52,6 +59,7 @@ function loadSettings() {
       trackedBucketId: String(parsed?.trackedBucketId || '').trim(),
       overlayPosition: normalizeOverlayPosition(parsed?.overlayPosition),
       uiTheme: normalizeUiTheme(parsed?.uiTheme),
+      overlayOptions: normalizeOverlayOptions(parsed?.overlayOptions),
       detectedAppTheme: normalizeDetectedAppTheme(parsed?.detectedAppTheme),
     };
   } catch {
@@ -59,6 +67,7 @@ function loadSettings() {
       trackedBucketId: '',
       overlayPosition: { ...DEFAULT_OVERLAY_POSITION },
       uiTheme: { ...DEFAULT_UI_THEME },
+      overlayOptions: { ...DEFAULT_OVERLAY_OPTIONS },
       detectedAppTheme: '',
     };
   }
@@ -77,6 +86,9 @@ function saveSettings(patch) {
     uiTheme: patch?.uiTheme !== undefined
       ? normalizeUiTheme({ ...currentSettings.uiTheme, ...patch.uiTheme })
       : currentSettings.uiTheme,
+    overlayOptions: patch?.overlayOptions !== undefined
+      ? normalizeOverlayOptions({ ...currentSettings.overlayOptions, ...patch.overlayOptions })
+      : currentSettings.overlayOptions,
     detectedAppTheme: patch?.detectedAppTheme !== undefined
       ? normalizeDetectedAppTheme(patch.detectedAppTheme)
       : currentSettings.detectedAppTheme,
@@ -149,6 +161,7 @@ const apiHandlers = {
     return {
       ...snap,
       uiTheme: currentSettings.uiTheme,
+      overlayOptions: currentSettings.overlayOptions,
       detectedAppTheme: currentSettings.detectedAppTheme,
     };
   },
@@ -162,6 +175,7 @@ const apiHandlers = {
     return {
       ...snap,
       uiTheme: currentSettings.uiTheme,
+      overlayOptions: currentSettings.overlayOptions,
       detectedAppTheme: currentSettings.detectedAppTheme,
     };
   },
@@ -187,6 +201,13 @@ const apiHandlers = {
         if (data.uiTheme.panel !== undefined) nextTheme.panel = normalizeThemeMode(data.uiTheme.panel);
         patch.uiTheme = nextTheme;
       }
+      if (data?.overlayOptions && typeof data.overlayOptions === 'object') {
+        const nextOpts = {};
+        if (data.overlayOptions.showContextBreakdown !== undefined) {
+          nextOpts.showContextBreakdown = Boolean(data.overlayOptions.showContextBreakdown);
+        }
+        patch.overlayOptions = nextOpts;
+      }
       if (data?.detectedAppTheme !== undefined) {
         patch.detectedAppTheme = normalizeDetectedAppTheme(data.detectedAppTheme);
       }
@@ -194,6 +215,7 @@ const apiHandlers = {
     }
     return {
       uiTheme: currentSettings.uiTheme,
+      overlayOptions: currentSettings.overlayOptions,
       detectedAppTheme: currentSettings.detectedAppTheme,
     };
   },

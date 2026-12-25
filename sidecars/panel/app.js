@@ -29,6 +29,8 @@ const BREAKDOWN_COLOR_VAR = {
 let activeTab = 'tab1';
 let selectedConversationId = window.sidecar?.conversationId || '';
 let selectedUsageWindow = '24h';
+let selectedHeatmapMetric = 'tokens';
+let lastUsageData = null;
 let selectedSpeedWindow = '7d';
 let selectedSpeedBucket = 'all';
 let selectedSpeedView = 'byDate';
@@ -37,6 +39,7 @@ let selectedSpeedFamily = '';
 let lastSpeedData = null;
 
 let uiThemePref = { overlay: 'auto', panel: 'auto' };
+let overlayOptionsPref = { showContextBreakdown: true };
 let detectedHostTheme = '';
 let lastReportedHostTheme = '';
 let expandedBreakdownKeys = new Set();
@@ -202,6 +205,10 @@ function updateSettingsUi() {
   for (const btn of document.querySelectorAll('#panelThemeGroup .seg-btn')) {
     btn.classList.toggle('active', btn.dataset.mode === (uiThemePref.panel || 'auto'));
   }
+  const showBd = overlayOptionsPref.showContextBreakdown !== false;
+  for (const btn of document.querySelectorAll('#overlayBreakdownGroup .seg-btn')) {
+    btn.classList.toggle('active', btn.dataset.show === String(showBd));
+  }
 }
 
 function syncUiThemeState(data) {
@@ -211,10 +218,34 @@ function syncUiThemeState(data) {
       panel: ['light', 'dark', 'auto'].includes(data.uiTheme.panel) ? data.uiTheme.panel : 'auto',
     };
   }
+  if (data?.overlayOptions && typeof data.overlayOptions === 'object') {
+    if (data.overlayOptions.showContextBreakdown !== undefined) {
+      overlayOptionsPref = {
+        showContextBreakdown: data.overlayOptions.showContextBreakdown !== false,
+      };
+    }
+  }
   if (data?.detectedAppTheme === 'light' || data?.detectedAppTheme === 'dark') {
     lastReportedHostTheme = data.detectedAppTheme;
   }
   applyPanelTheme();
+}
+
+async function saveOverlayOptions(patch) {
+  try {
+    const res = await apiFetch('/api/ui-settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'set', overlayOptions: patch }),
+    });
+    const data = await res.json();
+    if (!res.ok || data?.error) throw new Error(data?.error || `HTTP ${res.status}`);
+    syncUiThemeState(data);
+  } catch (err) {
+    const banner = el('errorBanner');
+    banner.textContent = `儲存懸浮列設定失敗：${err?.message || err}`;
+    banner.classList.remove('hidden');
+  }
 }
 
 async function saveUiTheme(patch) {
@@ -561,6 +592,36 @@ function renderQuota(quota, quotaAgeSec, quotaCached) {
   el('quotaMetaFoot').textContent = `${trackNote}・${cacheNote}・快取 60 秒・僅走 127.0.0.1 本機 RPC`;
 }
 
+function renderSettingsQuotaSelect(quota) {
+  const sel = el('settingsQuotaSelect');
+  if (!sel || document.activeElement === sel) return;
+  sel.textContent = '';
+
+  const autoPct =
+    quota?.tightestRemainingPct !== null && quota?.tightestRemainingPct !== undefined
+      ? ` (${quota.tightestRemainingPct}%)`
+      : '';
+  const autoOpt = document.createElement('option');
+  autoOpt.value = '';
+  autoOpt.textContent = `自動追蹤最低${autoPct}`;
+  sel.appendChild(autoOpt);
+
+  for (const g of quota?.groups || []) {
+    const gName = g.displayName || '配額群組';
+    for (const b of g.buckets || []) {
+      if (!b.bucketId) continue;
+      const winLabel = b.window === 'weekly' ? '7d' : b.window === '5h' ? '5h' : b.displayName || '';
+      const pctLabel =
+        b.remainingPct !== null && b.remainingPct !== undefined ? ` (${b.remainingPct}%)` : '';
+      const opt = document.createElement('option');
+      opt.value = b.bucketId;
+      opt.textContent = `${gName} · ${winLabel}${pctLabel}`;
+      sel.appendChild(opt);
+    }
+  }
+  sel.value = quota?.trackedBucketId || '';
+}
+
 function renderSnapshot(snap) {
   el('errorBanner').classList.add('hidden');
   syncUiThemeState(snap);
@@ -576,16 +637,9 @@ function renderSnapshot(snap) {
   ringFg.className = `ring-fg ${latest.statusLevel || 'safe'}`;
 
   el('capsuleCtxPct').textContent = `${Math.round(pct)}%`;
-  el('capsuleModel').textContent = latest.modelLabel || '尚無模型回應';
-  el('capsuleTps').textContent = latest.tps !== null ? `${latest.tps} tok/s` : '-- tok/s';
-  el('capsuleTtft').textContent = latest.ttftSec !== null ? `TTFT ${latest.ttftSec}s` : 'TTFT --';
-  const trackedQuotaPct = quota.tracked?.remainingPct ?? quota.tightestRemainingPct;
-  el('capsuleQuota').textContent =
-    trackedQuotaPct !== null && trackedQuotaPct !== undefined
-      ? `額度 ${trackedQuotaPct}%`
-      : '額度 --';
 
   renderConversations(snap.conversations || [], snap.activeConversation?.id || selectedConversationId);
+  renderSettingsQuotaSelect(quota);
 
   const statusText =
     latest.statusLevel === 'danger'
@@ -666,6 +720,7 @@ async function fetchSnapshot(forceQuota = false) {
 }
 
 function renderUsageDistribution(data) {
+  lastUsageData = data;
   const listEl = el('usageDistList');
   const footEl = el('usageDistFoot');
   const badgeEl = el('usageTotalBadge');
@@ -676,7 +731,7 @@ function renderUsageDistribution(data) {
     data?.estimatedCostUsd !== null && data?.estimatedCostUsd !== undefined
       ? fmtUsd(data.estimatedCostUsd)
       : null;
-  badgeEl.textContent = totalUsdStr ? `總計 ${totalText} · ${totalUsdStr}` : `總計 ${totalText}`;
+  badgeEl.textContent = totalUsdStr ? `總計 ${totalText} · ${totalUsdStr} USD` : `總計 ${totalText}`;
 
   const models = Array.isArray(data?.models) ? data.models : [];
   if (!models.length) {
@@ -726,7 +781,7 @@ function renderUsageDistribution(data) {
         sepSpan.textContent = '·';
         const costSpan = document.createElement('span');
         costSpan.className = 'dist-val-cost';
-        costSpan.textContent = usdStr;
+        costSpan.textContent = `${usdStr} USD`;
         valWrap.appendChild(sepSpan);
         valWrap.appendChild(costSpan);
       }
@@ -741,6 +796,7 @@ function renderUsageDistribution(data) {
       fillWrap.className = 'dist-fill-wrap';
       const pctNum = Math.max(0, Math.min(100, Number(m.sharePct) || 0));
       fillWrap.style.width = pctNum > 0 ? `max(4px, ${pctNum}%)` : '0%';
+      fillWrap.style.background = color;
 
       const modelTotal = Math.max(0, Number(m.totalTokens) || 0);
       const uncachedNum = Math.max(0, Number(m.inputTokens) || 0);
@@ -753,7 +809,6 @@ function renderUsageDistribution(data) {
       const otherSeg = document.createElement('div');
       otherSeg.className = 'dist-fill-other';
       otherSeg.style.width = `${(100 - uncachedRatio).toFixed(1)}%`;
-      otherSeg.style.background = color;
 
       fillWrap.appendChild(uncachedSeg);
       fillWrap.appendChild(otherSeg);
@@ -762,25 +817,16 @@ function renderUsageDistribution(data) {
       const sub = document.createElement('div');
       sub.className = 'dist-sub';
 
-      const callsSpan = document.createElement('span');
-      callsSpan.textContent = `呼叫 ${fmtInt(m.calls)} 次`;
-      sub.appendChild(callsSpan);
-
-      const uncachedSpan = document.createElement('span');
-      uncachedSpan.className = 'dist-sub-uncached';
-      const uDot = document.createElement('span');
-      uDot.className = 'dist-dot';
-      uncachedSpan.appendChild(uDot);
-      uncachedSpan.appendChild(document.createTextNode(`未快取輸入 ${fmtCompactTokens(m.inputTokens)}`));
-      sub.appendChild(uncachedSpan);
-
-      const cacheSpan = document.createElement('span');
-      cacheSpan.textContent = `快取 ${fmtCompactTokens(m.cacheReadTokens)}`;
-      sub.appendChild(cacheSpan);
-
-      const outSpan = document.createElement('span');
-      outSpan.textContent = `輸出 ${fmtCompactTokens(m.outputTokens)}`;
-      sub.appendChild(outSpan);
+      for (const text of [
+        `呼叫 ${fmtInt(m.calls)} 次`,
+        `未快取輸入 ${fmtCompactTokens(m.inputTokens)}`,
+        `快取 ${fmtCompactTokens(m.cacheReadTokens)}`,
+        `輸出 ${fmtCompactTokens(m.outputTokens)}`,
+      ]) {
+        const span = document.createElement('span');
+        span.textContent = text;
+        sub.appendChild(span);
+      }
 
       item.appendChild(head);
       item.appendChild(track);
@@ -794,6 +840,143 @@ function renderUsageDistribution(data) {
   const convsText = fmtInt(data?.conversationCount || 0);
   const skipNote = data?.skippedConversations > 0 ? `・略過 ${data.skippedConversations} 筆異常對話` : '';
   footEl.textContent = `合計 ${totalText}${usdNote}・${callsText} 次呼叫・${convsText} 個對話${skipNote}・本機留存統計`;
+
+  renderUsageHeatmap(data);
+}
+
+function getHeatmapLevel(val, minVal, maxVal) {
+  if (val === null || val === undefined || !Number.isFinite(val) || val <= 0) return 0;
+  if (!Number.isFinite(minVal) || !Number.isFinite(maxVal) || maxVal <= minVal) return 2;
+  const ratio = (val - minVal) / (maxVal - minVal);
+  if (ratio < 0.25) return 1;
+  if (ratio < 0.5) return 2;
+  if (ratio < 0.75) return 3;
+  return 4;
+}
+
+function formatHeatmapValue(metric, cell) {
+  if (!cell || cell.calls <= 0) return '無呼叫紀錄';
+  if (metric === 'calls') return `${fmtInt(cell.calls)} 次呼叫`;
+  if (metric === 'ttftSec') {
+    return cell.medianTtftSec !== null ? `中位 TTFT ${Number(cell.medianTtftSec).toFixed(2)}s` : '無 TTFT 紀錄';
+  }
+  return `${fmtCompactTokens(cell.tokens)} tokens`;
+}
+
+function renderUsageHeatmap(data) {
+  const container = el('usageHeatmapContainer');
+  if (!container) return;
+  container.textContent = '';
+
+  if (!data?.hasEnoughPeriod || !data?.heatmap?.matrix) {
+    const empty = document.createElement('div');
+    empty.className = 'heatmap-empty';
+    empty.textContent = '資料過少，無法顯示';
+    container.appendChild(empty);
+    return;
+  }
+
+  const hm = data.heatmap;
+  const metric = selectedHeatmapMetric;
+  const range = hm.ranges?.[metric] || { min: 0, max: 0 };
+
+  const head = document.createElement('div');
+  head.className = 'heatmap-head';
+  const subtitle = document.createElement('span');
+  subtitle.className = 'heatmap-subtitle';
+  subtitle.textContent = '每週時段熱力圖';
+  const readout = document.createElement('span');
+  readout.className = 'heatmap-readout';
+  readout.textContent = '滑過格子檢視明細';
+  head.appendChild(subtitle);
+  head.appendChild(readout);
+  container.appendChild(head);
+
+  const wrap = document.createElement('div');
+  wrap.className = 'heatmap-wrap';
+  const dayLabels = hm.dayLabels || ['週日', '週一', '週二', '週三', '週四', '週五', '週六'];
+  const slotLabels = hm.slotLabels || [];
+
+  for (let d = 0; d < 7; d++) {
+    const rowDiv = document.createElement('div');
+    rowDiv.className = 'heatmap-row';
+
+    const daySpan = document.createElement('span');
+    daySpan.className = 'heatmap-day-label';
+    daySpan.textContent = dayLabels[d] || '';
+    rowDiv.appendChild(daySpan);
+
+    for (let s = 0; s < 12; s++) {
+      const cell = hm.matrix[d]?.[s] || { tokens: 0, calls: 0, medianTtftSec: null };
+      const val = metric === 'calls' ? cell.calls : metric === 'ttftSec' ? cell.medianTtftSec : cell.tokens;
+      const lv = cell.calls > 0 ? getHeatmapLevel(val, range.min, range.max) : 0;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `heatmap-cell lv${lv}`;
+      const labelText = `${dayLabels[d]} ${slotLabels[s] || ''} · ${formatHeatmapValue(metric, cell)}`;
+      btn.title = labelText;
+      btn.setAttribute('aria-label', labelText);
+      const showReadout = () => {
+        readout.textContent = labelText;
+      };
+      btn.addEventListener('mouseenter', showReadout);
+      btn.addEventListener('focus', showReadout);
+      rowDiv.appendChild(btn);
+    }
+    wrap.appendChild(rowDiv);
+  }
+
+  const axisX = document.createElement('div');
+  axisX.className = 'heatmap-axis-x';
+  axisX.appendChild(document.createElement('span'));
+  const ticks = document.createElement('div');
+  ticks.className = 'heatmap-ticks';
+  for (let h = 0; h <= 24; h += 2) {
+    const t = document.createElement('span');
+    t.textContent = String(h);
+    ticks.appendChild(t);
+  }
+  axisX.appendChild(ticks);
+  wrap.appendChild(axisX);
+  container.appendChild(wrap);
+
+  const legend = document.createElement('div');
+  legend.className = 'heatmap-legend';
+  const desc = document.createElement('span');
+  if (metric === 'calls') desc.textContent = '顏色越深代表呼叫次數越多（灰格 = 無呼叫）';
+  else if (metric === 'ttftSec') desc.textContent = '顏色越深代表首字延遲越長（灰格 = 無呼叫）';
+  else desc.textContent = '顏色越深代表 Token 用量越高（灰格 = 無呼叫）';
+
+  const scale = document.createElement('span');
+  scale.className = 'heatmap-scale';
+  const minText =
+    metric === 'ttftSec'
+      ? (range.min !== null ? `${Number(range.min).toFixed(1)}s` : '--')
+      : metric === 'calls'
+        ? `${fmtInt(range.min || 0)}次`
+        : fmtCompactTokens(range.min || 0);
+  const maxText =
+    metric === 'ttftSec'
+      ? (range.max !== null ? `${Number(range.max).toFixed(1)}s+` : '--')
+      : metric === 'calls'
+        ? `${fmtInt(range.max || 0)}次`
+        : fmtCompactTokens(range.max || 0);
+
+  const minSpan = document.createElement('span');
+  minSpan.textContent = minText;
+  scale.appendChild(minSpan);
+  for (let lv = 0; lv <= 4; lv++) {
+    const sw = document.createElement('span');
+    sw.className = `heatmap-swatch lv${lv}`;
+    scale.appendChild(sw);
+  }
+  const maxSpan = document.createElement('span');
+  maxSpan.textContent = maxText;
+  scale.appendChild(maxSpan);
+
+  legend.appendChild(desc);
+  legend.appendChild(scale);
+  container.appendChild(legend);
 }
 
 async function fetchUsageDistribution(force = false) {
@@ -1306,6 +1489,28 @@ el('panelThemeGroup').addEventListener('click', (e) => {
   const btn = e.target.closest('.seg-btn');
   if (!btn?.dataset?.mode) return;
   void saveUiTheme({ panel: btn.dataset.mode });
+});
+
+el('overlayBreakdownGroup').addEventListener('click', (e) => {
+  const btn = e.target.closest('.seg-btn');
+  if (!btn || btn.dataset.show === undefined) return;
+  void saveOverlayOptions({ showContextBreakdown: btn.dataset.show === 'true' });
+});
+
+el('settingsQuotaSelect').addEventListener('change', (e) => {
+  void setTrackedQuota(e.target.value || '');
+});
+
+el('heatmapMetricTabs').addEventListener('click', (e) => {
+  const btn = e.target.closest('.seg-btn');
+  if (!btn?.dataset?.metric || btn.dataset.metric === selectedHeatmapMetric) return;
+  selectedHeatmapMetric = btn.dataset.metric;
+  for (const tab of el('heatmapMetricTabs').querySelectorAll('.seg-btn')) {
+    const active = tab.dataset.metric === selectedHeatmapMetric;
+    tab.classList.toggle('active', active);
+    tab.setAttribute('aria-selected', String(active));
+  }
+  if (lastUsageData) renderUsageHeatmap(lastUsageData);
 });
 
 el('overlayToggleBtn').addEventListener('click', () => {

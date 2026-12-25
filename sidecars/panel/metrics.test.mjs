@@ -4,6 +4,7 @@ import {
   USAGE_WINDOWS_MS,
   aggregateModelUsage,
   aggregateSpeedAnalysis,
+  aggregateUsageHeatmap,
   analyzeContextBreakdown,
   analyzeTrajectory,
   callLsRpc,
@@ -928,4 +929,90 @@ test('analyzeContextBreakdown supports generatorMetadata, steps fallback, calibr
   assert.ok(residual.categories.find((c) => c.key === 'subagentAndNotices').tokens > 0);
   assert.equal(residual.categories.find((c) => c.key === 'toolDefs').unavailable, true);
   assert.equal(residual.categories.find((c) => c.key === 'thinking').tokens, 0);
+});
+
+test('aggregateUsageHeatmap builds 7x12 matrix, median TTFT, ranges, and empty boundary', () => {
+  const emptyHm = aggregateUsageHeatmap([], { cutoffMs: 0, nowMs: 1000, tzOffsetMin: 0 });
+  assert.equal(emptyHm.dayLabels.length, 7);
+  assert.equal(emptyHm.dayLabels[0], '週日');
+  assert.equal(emptyHm.dayLabels[6], '週六');
+  assert.equal(emptyHm.slotLabels.length, 12);
+  assert.equal(emptyHm.matrix.length, 7);
+  assert.equal(emptyHm.matrix[0].length, 12);
+  assert.deepEqual(emptyHm.ranges.tokens, { min: 0, max: 0 });
+  assert.deepEqual(emptyHm.ranges.calls, { min: 0, max: 0 });
+  assert.deepEqual(emptyHm.ranges.ttftSec, { min: null, max: null });
+
+  const sun05 = Date.parse('2026-12-20T05:15:00Z');
+  const sun05b = Date.parse('2026-12-20T05:45:00Z');
+  const sat23 = Date.parse('2026-12-26T23:10:00Z');
+  const hm = aggregateUsageHeatmap(
+    [[
+      { ts: sun05, inputTokens: 100, cacheReadTokens: 400, outputTokens: 50, ttftMs: 1000 },
+      { ts: sun05b, inputTokens: 200, cacheReadTokens: 300, outputTokens: 100, ttftMs: 3000 },
+      { ts: sat23, inputTokens: 50, cacheReadTokens: 50, outputTokens: 25, ttftMs: null },
+    ]],
+    { cutoffMs: sun05 - 1000, nowMs: sat23 + 1000, tzOffsetMin: 0 }
+  );
+
+  assert.equal(hm.matrix[0][2].calls, 2);
+  assert.equal(hm.matrix[0][2].tokens, 1150);
+  assert.equal(hm.matrix[0][2].medianTtftSec, 2);
+  assert.equal(hm.matrix[6][11].calls, 1);
+  assert.equal(hm.matrix[6][11].tokens, 125);
+  assert.equal(hm.matrix[6][11].medianTtftSec, null);
+  assert.deepEqual(hm.ranges.tokens, { min: 125, max: 1150 });
+  assert.deepEqual(hm.ranges.calls, { min: 1, max: 2 });
+  assert.deepEqual(hm.ranges.ttftSec, { min: 2, max: 2 });
+});
+
+test('getUsageDistribution exposes hasEnoughPeriod and heatmap only for >= 7d windows', async () => {
+  const now = Date.parse('2026-12-25T12:00:00Z');
+  const svc = createTelemetryService({
+    nowFn: () => now,
+    lsAddr: '127.0.0.1:5387',
+    csrfToken: 'x',
+    rpcFn: async (method) => {
+      if (method === 'RetrieveUserQuotaSummary') return { response: { groups: [] } };
+      if (method === 'GetAvailableModels') return { response: { models: {} } };
+      if (method === 'GetUserStatus') return { userStatus: {} };
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            c1: { summary: 'HM', stepCount: 1, lastModifiedTime: '2026-12-25T11:00:00Z' },
+          },
+        };
+      }
+      if (method === 'GetCascadeTrajectory') {
+        return {
+          trajectory: {
+            steps: [
+              {
+                type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+                metadata: {
+                  createdAt: '2026-12-25T11:00:00Z',
+                  viewableAt: '2026-12-25T11:00:02Z',
+                  modelUsage: { model: 'M1', inputTokens: '100', cacheReadTokens: '200', outputTokens: '50' },
+                },
+              },
+            ],
+          },
+        };
+      }
+      throw new Error(method);
+    },
+  });
+
+  const d5h = await svc.getUsageDistribution({ window: '5h' });
+  assert.equal(d5h.hasEnoughPeriod, false);
+  assert.equal(d5h.heatmap, null);
+
+  const d24h = await svc.getUsageDistribution({ window: '24h' });
+  assert.equal(d24h.hasEnoughPeriod, false);
+  assert.equal(d24h.heatmap, null);
+
+  const d7d = await svc.getUsageDistribution({ window: '7d' });
+  assert.equal(d7d.hasEnoughPeriod, true);
+  assert.equal(d7d.heatmap.matrix.length, 7);
+  assert.equal(d7d.heatmap.matrix[0].length, 12);
 });

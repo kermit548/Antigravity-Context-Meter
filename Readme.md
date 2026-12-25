@@ -74,9 +74,9 @@
 - **4 分頁隔離、上下文組成拆解、速度對比與雙主題設定（v1.0.0 新增）**：
   - 右側面板升級為 `即時監控` / `用量統計` / `速度對比` / `外掛設定` 4 個頂層分頁（採惰性載入與分頁 30 秒輪詢）；`[監控對話]` 移入 `#contextCard` 最上方並納入左側色條。
   - 新增「上下文組成拆解」（2 大層 × 10 主類 + 2 組可展開子項），優先解析 `generatorMetadata.tokenBreakdown` 與 `messagePrompts`，缺省時退回字元估算並對齊最新上下文總量校準。
-  - `用量統計` 時間切換獨立一列（5 檔含 `14 天`），未快取輸入採橘色強化（長條左側 + 明細列），金額估算移至右上角總計／占比同行。
+  - `用量統計` 與 `速度對比` 各自抽出獨立 `[統計週期]` 資訊卡（5 檔含 `14 天`）；`用量統計` 未快取輸入文字不換色、長條左側採原色 + 40% 白色遮罩，金額估算標示 `USD` 並置於右上角總計／占比同行；新增 `[用量趨勢]` 每週 2 小時槽位熱力圖（`Token 用量 / 呼叫次數 / TTFT 延遲`；少於 7 天顯示「資料過少，無法顯示」）。
   - 新增 `速度對比`（中位數口徑、4 檔輸出長度分桶、`按日期`含 7 天基準差 / `按路由`嚴格區分 `modelId` / `按思考層級`，`n < 5` 標示樣本不足）。
-  - 新增 `外掛設定`（懸浮列與側邊欄獨立 `淺色 / 深色 / 隨應用` 主題，預設 `隨應用`）並補齊 `overlay.ps1` 深色 `ComboBox` 畫刷與前景標題列像素亮度偵測。
+  - 精簡側邊欄頂欄為「上下文比例、懸浮列開關、重整按鈕」；新增 `外掛設定`（雙主題 `淺色 / 深色 / 隨應用`、額度追蹤目標選單、懸浮列「上下文視窗組成拆解」顯示／隱藏開關）；`overlay.ps1` 修復深色 `ComboBox` `ControlTemplate` 並加入獨立拆解資訊卡。
 
 ### 1.2 三層互動介面
 
@@ -105,7 +105,7 @@ Antigravity-Context-Meter/
         ├── sidecar.json        # Sidecar AUX_PANE 宣告
         ├── main.mjs            # Node.js 本機 HTTP 伺服器與 Windows 懸浮列管理
         ├── metrics.mjs         # 127.0.0.1 RPC 客戶端與遙測計算模組
-        ├── metrics.test.mjs    # 17 項核心單元測試
+        ├── metrics.test.mjs    # 19 項核心單元測試
         ├── index.html          # 右側輔助面板頁面
         ├── styles.css          # 面板樣式
         ├── app.js              # 前端輪詢與渲染邏輯
@@ -138,7 +138,7 @@ Antigravity-Context-Meter/
   node --test sidecars/panel/metrics.test.mjs
   powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File sidecars/panel/overlay.ps1 -DryRun
   ```
-  預期輸出為 `17` 項測試全數通過，且 `-DryRun` 輸出 `OVERLAY_DRYRUN_OK`。
+  預期輸出為 `19` 項測試全數通過，且 `-DryRun` 輸出 `OVERLAY_DRYRUN_OK`。
 - **啟用外掛**：通知使用者前往 Antigravity 的 **Plugins > Installed** 啟用 **Context & Token Meter**（若原本已啟用，需先停用再重新啟用或重開 Antigravity 以重新載入 Sidecar）。
 
 ---

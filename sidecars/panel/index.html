@@ -17,17 +17,9 @@
           </svg>
           <span class="ring-text" id="capsuleCtxPct">--%</span>
         </div>
-        <div class="capsule-meta">
-          <div class="capsule-model" id="capsuleModel">載入中…</div>
-          <div class="capsule-sub">
-            <span class="chip" id="capsuleTps">-- tok/s</span>
-            <span class="chip" id="capsuleTtft">TTFT --</span>
-            <span class="chip" id="capsuleQuota">額度 --</span>
-          </div>
-        </div>
+        <span class="capsule-title">上下文比例</span>
       </div>
       <div class="capsule-actions">
-        <span class="rpc-badge" title="僅經由 127.0.0.1 本機迴路與官方 language_server 通訊">127.0.0.1 RPC</span>
         <button class="pill-btn hidden" id="overlayToggleBtn" type="button" title="切換右上角原生懸浮迷你狀態列">懸浮列</button>
         <button class="icon-btn" id="refreshQuotaBtn" type="button" title="手動重新整理資料（5 秒冷卻）">↻</button>
       </div>
@@ -157,10 +149,10 @@
         <span class="scope-desc">跨全部本機留存對話統計</span>
       </div>
 
-      <section class="card card-scope-acct" id="usageDistCard">
+      <section class="card card-scope-acct" id="usagePeriodCard">
         <div class="card-head">
-          <h2>各模型用量分佈</h2>
-          <span class="muted" id="usageTotalBadge">--</span>
+          <h2>統計週期</h2>
+          <span class="muted">同步套用於下方用量分佈與用量趨勢</span>
         </div>
         <div class="range-tabs range-tabs-row" id="usageRangeTabs" role="tablist" aria-label="統計期間">
           <button class="range-tab" type="button" data-window="5h" role="tab" aria-selected="false">5小時</button>
@@ -169,14 +161,39 @@
           <button class="range-tab" type="button" data-window="14d" role="tab" aria-selected="false">14天</button>
           <button class="range-tab" type="button" data-window="30d" role="tab" aria-selected="false">30天</button>
         </div>
+      </section>
+
+      <section class="card card-scope-acct" id="usageDistCard">
+        <div class="card-head">
+          <h2>各模型用量分佈</h2>
+          <span class="muted" id="usageTotalBadge">--</span>
+        </div>
         <div class="dist-legend">
-          <span class="dist-legend-item"><span class="dist-dot dist-dot-uncached"></span>未快取輸入（橘色強化）</span>
+          <span class="dist-legend-item"><span class="dist-dot dist-dot-uncached"></span>未快取輸入（原色 + 40% 白色遮罩）</span>
           <span class="dist-legend-item"><span class="dist-dot dist-dot-other"></span>快取讀取 + 輸出（模型原色）</span>
         </div>
         <div class="dist-list" id="usageDistList">
           <div class="muted">切換至此分頁以載入統計資料…</div>
         </div>
         <div class="card-foot" id="usageDistFoot">本機留存對話統計・僅走 127.0.0.1 本機 RPC</div>
+      </section>
+
+      <section class="card card-scope-acct" id="usageTrendCard">
+        <div class="card-head">
+          <h2>用量趨勢</h2>
+          <span class="muted">每格 2 小時</span>
+        </div>
+        <div class="heatmap-controls">
+          <div class="seg-group" id="heatmapMetricTabs" role="tablist" aria-label="熱力圖指標">
+            <button class="seg-btn active" type="button" data-metric="tokens" role="tab" aria-selected="true">Token 用量</button>
+            <button class="seg-btn" type="button" data-metric="calls" role="tab" aria-selected="false">呼叫次數</button>
+            <button class="seg-btn" type="button" data-metric="ttftSec" role="tab" aria-selected="false">TTFT 延遲</button>
+          </div>
+        </div>
+        <div id="usageHeatmapContainer" class="heatmap-panel">
+          <div class="heatmap-empty">資料過少，無法顯示</div>
+        </div>
+        <div class="card-foot">依本機時區統計・TTFT 採各 2 小時槽位中位數・僅走 127.0.0.1 本機 RPC</div>
       </section>
     </div>
 
@@ -186,10 +203,10 @@
         <span class="scope-desc">中位數速度分析・預設過濾極端值</span>
       </div>
 
-      <section class="card card-scope-acct" id="speedCard">
+      <section class="card card-scope-acct" id="speedPeriodCard">
         <div class="card-head">
-          <h2>速度對比</h2>
-          <span class="muted" id="speedSampleBadge">--</span>
+          <h2>統計週期</h2>
+          <span class="muted">套用於下方速度對比分析</span>
         </div>
         <div class="range-tabs range-tabs-row" id="speedRangeTabs" role="tablist" aria-label="速度統計期間">
           <button class="range-tab" type="button" data-window="5h" role="tab" aria-selected="false">5小時</button>
@@ -197,6 +214,13 @@
           <button class="range-tab active" type="button" data-window="7d" role="tab" aria-selected="true">7天</button>
           <button class="range-tab" type="button" data-window="14d" role="tab" aria-selected="false">14天</button>
           <button class="range-tab" type="button" data-window="30d" role="tab" aria-selected="false">30天</button>
+        </div>
+      </section>
+
+      <section class="card card-scope-acct" id="speedCard">
+        <div class="card-head">
+          <h2>速度對比</h2>
+          <span class="muted" id="speedSampleBadge">--</span>
         </div>
         <div class="filter-strip">
           <span class="filter-label">輸出長度</span>
@@ -263,7 +287,29 @@
         <div class="setting-divider"></div>
 
         <div class="card-head">
+          <h2>額度追蹤目標</h2>
+        </div>
+
+        <div class="conv-bar">
+          <label class="conv-label" for="settingsQuotaSelect">追蹤配額池</label>
+          <select class="conv-select" id="settingsQuotaSelect"></select>
+        </div>
+
+        <div class="setting-divider"></div>
+
+        <div class="card-head">
           <h2>懸浮列操作（Windows）</h2>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-title">上下文視窗組成拆解</div>
+            <div class="muted">控制懸浮列下拉選單內是否顯示獨立拆解資訊卡</div>
+          </div>
+          <div class="seg-group" id="overlayBreakdownGroup" role="group" aria-label="懸浮列上下文視窗組成拆解">
+            <button class="seg-btn active" type="button" data-show="true">顯示</button>
+            <button class="seg-btn" type="button" data-show="false">隱藏</button>
+          </div>
         </div>
 
         <div class="setting-actions">
