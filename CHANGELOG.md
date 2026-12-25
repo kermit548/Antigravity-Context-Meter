@@ -126,7 +126,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - 提供上下文視窗使用率與燈號（`< 80k` / `80k–140k` / `>= 140k`）、最新及加權平均輸出速度（`TPS` / `TTFT`）、快取命中率、近期 12 筆請求明細、60 秒配額快取及自動對話追隨。
 - **雙介面與測試驗證**：提供原生右側輔助面板與 Windows WPF 桌面懸浮膠囊／下拉選單（`overlay.ps1`），並附帶 `metrics.test.mjs` 單元測試與 `overlay.ps1 -DryRun` 驗證腳本。
 
-[1.0.0]: https://github.com/kermit548/Antigravity-Context-Meter/compare/v0.4.2...HEAD
+[1.0.0]: https://github.com/kermit548/Antigravity-Context-Meter/compare/v0.4.2...v1.0.0
 [0.4.2]: https://github.com/kermit548/Antigravity-Context-Meter/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/kermit548/Antigravity-Context-Meter/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/kermit548/Antigravity-Context-Meter/compare/v0.3.0...v0.4.0
