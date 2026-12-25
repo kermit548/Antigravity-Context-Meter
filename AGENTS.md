@@ -45,3 +45,17 @@ description: Antigravity Context & Token Meter 服務條款合規最高準則、
 
 1. **清空 `project_notes.md`**：移除已完成之計劃內容，恢復空白待記狀態。
 2. **依收工流程處理（移至已完成）**：按 `/antigravity-workflow` 收工格式，將已執行項目移至「完成事項」，並同步整理「下一步」與「踩坑紀錄」。
+
+# 開工與收工分支規則
+
+本專案優先覆蓋 `/antigravity-workflow` 預設的分支行為，依以下順序執行：
+
+1. **說「開工」時**：
+   - 先檢查 `dev` 是否落後最新 `main`（確認 `origin/main` 與本機 `main` 狀態）。
+   - 將 `dev` 同步到最新 `main`（執行 `git merge --ff-only main`）；若因 `dev` 已有未合併提交而無法 fast-forward，先停下來回報並等待確認，不得強制覆蓋。
+   - 切回 `dev` 分支作為後續開發環境，最後執行 `/antigravity-workflow` 定義的「開工」流程。
+2. **說「收工」時**：
+   - 將 `dev` 正式合併到 `main`（保留雙方改動，禁止使用 `--force` 或 `reset` 強制覆蓋）。
+   - 若合併過程發生衝突，立即停下來回報衝突檔案與內容，等待使用者確認後再繼續。
+   - 合併完成後，依本次版號建立新版本標籤（如 `v{X.Y.Z}`）。
+   - 最後執行 `/antigravity-workflow` 定義的「收工」流程（含敏感資料檢查、`project_notes.md` 更新、確認並推送遠端）。
