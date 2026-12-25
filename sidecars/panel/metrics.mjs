@@ -844,6 +844,7 @@ export function analyzeTrajectory(trajectoryRes, modelCatalog = {}) {
     latest: {
       modelId: last?.modelId || '',
       modelLabel: last?.modelLabel || '尚無模型回應',
+      hasModelResponse: Boolean(last),
       contextTokens,
       inputTokens: last?.inputTokens || 0,
       cacheReadTokens: last?.cacheReadTokens || 0,
@@ -1043,6 +1044,7 @@ export function aggregateSpeedAnalysis(
     if (s.modelId !== selectedModelId) continue;
     const parts = formatLocalParts(s.ts, tzOffsetMin);
     const key = isHourly ? parts.hourKey : parts.dateKey;
+    const dayTag = parts.dateKey === todayKey ? 'today' : parts.dateKey === yesterdayKey ? 'yesterday' : '';
     const label = isHourly
       ? (parts.dateKey === todayKey ? `今日 ${parts.hhmm}` : `${parts.mmdd} ${parts.hhmm}`)
       : parts.dateKey === todayKey
@@ -1052,7 +1054,7 @@ export function aggregateSpeedAnalysis(
           : parts.mmdd;
     let bucket = dateBuckets.get(key);
     if (!bucket) {
-      bucket = { key, label, items: [] };
+      bucket = { key, label, dayTag, isHourly, mmdd: parts.mmdd, hhmm: parts.hhmm, items: [] };
       dateBuckets.set(key, bucket);
     }
     bucket.items.push(s);
@@ -1062,6 +1064,10 @@ export function aggregateSpeedAnalysis(
     .map((b) => ({
       key: b.key,
       label: b.label,
+      dayTag: b.dayTag,
+      isHourly: b.isHourly,
+      mmdd: b.mmdd,
+      hhmm: b.hhmm,
       ...summarizeSpeedGroup(b.items),
     }));
 
@@ -1126,6 +1132,7 @@ export function aggregateSpeedAnalysis(
       sampleCount: f.sampleCount,
       tiers: THINKING_TIER_ORDER.filter((t) => f.tierMap.has(t)).map((t) => ({
         tier: t,
+        tierKey: t === '未標示' ? 'unknown' : t,
         ...summarizeSpeedGroup(f.tierMap.get(t)),
       })),
     }));
@@ -1317,6 +1324,7 @@ function parseTrajectoryList(allTrajRes) {
     .map(([id, item]) => ({
       id,
       title: String(item?.summary || '未命名對話'),
+      isUntitled: !item?.summary,
       stepCount: toFiniteNumber(item?.stepCount),
       status: String(item?.status || ''),
       lastModifiedTime: String(item?.lastModifiedTime || ''),
@@ -1339,6 +1347,7 @@ export function resolveActiveConversation(
       list.find((c) => c.id === requested) || {
         id: requested,
         title: '目前對話',
+        isCurrentFallback: true,
         stepCount: 0,
         status: '',
         lastModifiedTime: '',

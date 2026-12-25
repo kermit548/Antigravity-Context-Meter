@@ -5,6 +5,15 @@ import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Response, SidecarApp } from 'sidecar_sdk';
+import {
+  SUPPORTED_LOCALES,
+  buildOverlayLabels,
+  detectAntigravityAppLocale,
+  loadLocaleCatalog,
+  normalizeLocale,
+  normalizeLocalePref,
+  resolveEffectiveLocale,
+} from './i18n.mjs';
 import { createStandaloneTicketStore, createTelemetryService } from './metrics.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -40,6 +49,11 @@ function normalizeDetectedAppTheme(val) {
   return val === 'light' || val === 'dark' ? val : '';
 }
 
+function normalizeDetectedClientLocale(val) {
+  const s = String(val || '').trim();
+  return s ? normalizeLocale(s) : '';
+}
+
 function normalizeOverlayPosition(raw) {
   const mode = raw?.mode === 'manual' ? 'manual' : 'auto';
   const rm = Number(raw?.rightMargin);
@@ -61,6 +75,8 @@ function loadSettings() {
       uiTheme: normalizeUiTheme(parsed?.uiTheme),
       overlayOptions: normalizeOverlayOptions(parsed?.overlayOptions),
       detectedAppTheme: normalizeDetectedAppTheme(parsed?.detectedAppTheme),
+      uiLocale: normalizeLocalePref(parsed?.uiLocale),
+      detectedClientLocale: normalizeDetectedClientLocale(parsed?.detectedClientLocale),
     };
   } catch {
     return {
@@ -69,11 +85,30 @@ function loadSettings() {
       uiTheme: { ...DEFAULT_UI_THEME },
       overlayOptions: { ...DEFAULT_OVERLAY_OPTIONS },
       detectedAppTheme: '',
+      uiLocale: 'auto',
+      detectedClientLocale: '',
     };
   }
 }
 
 let currentSettings = loadSettings();
+
+function resolveI18nMeta(clientLocaleOverride = '') {
+  const detectedAppLocale = detectAntigravityAppLocale();
+  const effectiveLocale = resolveEffectiveLocale({
+    uiLocalePref: currentSettings.uiLocale,
+    appLocale: detectedAppLocale,
+    clientLocale: clientLocaleOverride || currentSettings.detectedClientLocale,
+  });
+  const catalog = loadLocaleCatalog(effectiveLocale);
+  const fallbackCatalog = loadLocaleCatalog('en');
+  return {
+    uiLocale: currentSettings.uiLocale,
+    detectedAppLocale,
+    effectiveLocale,
+    overlayLabels: buildOverlayLabels(catalog, fallbackCatalog),
+  };
+}
 
 function saveSettings(patch) {
   currentSettings = {
@@ -92,6 +127,12 @@ function saveSettings(patch) {
     detectedAppTheme: patch?.detectedAppTheme !== undefined
       ? normalizeDetectedAppTheme(patch.detectedAppTheme)
       : currentSettings.detectedAppTheme,
+    uiLocale: patch?.uiLocale !== undefined
+      ? normalizeLocalePref(patch.uiLocale)
+      : currentSettings.uiLocale,
+    detectedClientLocale: patch?.detectedClientLocale !== undefined
+      ? normalizeDetectedClientLocale(patch.detectedClientLocale)
+      : currentSettings.detectedClientLocale,
   };
   try {
     writeFileSync(SETTINGS_PATH, JSON.stringify(currentSettings, null, 2), 'utf-8');
@@ -163,6 +204,7 @@ const apiHandlers = {
       uiTheme: currentSettings.uiTheme,
       overlayOptions: currentSettings.overlayOptions,
       detectedAppTheme: currentSettings.detectedAppTheme,
+      ...resolveI18nMeta(),
     };
   },
   '/api/refresh-quota': async (data) => {
@@ -177,6 +219,29 @@ const apiHandlers = {
       uiTheme: currentSettings.uiTheme,
       overlayOptions: currentSettings.overlayOptions,
       detectedAppTheme: currentSettings.detectedAppTheme,
+      ...resolveI18nMeta(),
+    };
+  },
+  '/api/i18n': async (data) => {
+    const clientLocale = String(data?.clientLocale || '').trim();
+    const detectedAppLocale = detectAntigravityAppLocale();
+    const requested = String(data?.locale || '').trim();
+    const locale = SUPPORTED_LOCALES.includes(requested)
+      ? requested
+      : resolveEffectiveLocale({
+          uiLocalePref: currentSettings.uiLocale,
+          appLocale: detectedAppLocale,
+          clientLocale: clientLocale || currentSettings.detectedClientLocale,
+        });
+    const messages = loadLocaleCatalog(locale);
+    const fallbackMessages = loadLocaleCatalog('en');
+    return {
+      locale,
+      uiLocale: currentSettings.uiLocale,
+      detectedAppLocale,
+      supportedLocales: SUPPORTED_LOCALES,
+      messages,
+      fallbackMessages,
     };
   },
   '/api/usage-distribution': async (data) =>
@@ -211,12 +276,19 @@ const apiHandlers = {
       if (data?.detectedAppTheme !== undefined) {
         patch.detectedAppTheme = normalizeDetectedAppTheme(data.detectedAppTheme);
       }
+      if (data?.uiLocale !== undefined) {
+        patch.uiLocale = normalizeLocalePref(data.uiLocale);
+      }
+      if (data?.detectedClientLocale !== undefined) {
+        patch.detectedClientLocale = normalizeDetectedClientLocale(data.detectedClientLocale);
+      }
       saveSettings(patch);
     }
     return {
       uiTheme: currentSettings.uiTheme,
       overlayOptions: currentSettings.overlayOptions,
       detectedAppTheme: currentSettings.detectedAppTheme,
+      ...resolveI18nMeta(),
     };
   },
   '/api/tracked-quota': async (data) => {

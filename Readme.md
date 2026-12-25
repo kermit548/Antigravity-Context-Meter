@@ -8,6 +8,10 @@
 
 ---
 
+[使用說明](#使用說明)   ·   [實作功能](#一實作功能)   ·   [給AI安裝](#二給-ai-agent-的安裝方式)   ·   [安全說明](#三安全說明)
+
+---
+
 ## 實際執行畫面
 
 | 側邊統計面板 | Windows 桌面浮動視窗 |
@@ -20,16 +24,16 @@
 
 ### 1. 安裝後如何啟用
 
-1. 打開 Antigravity，點左側欄的 **Plugins**。
-2. 切到右上角的 **Installed**，找到 **Context & Token Meter** 並開啟開關。
+1. 打開 Antigravity，點左側欄的 **外掛程式**。
+2. 切到右上角的 **已安裝**，找到 **Context & Token Meter** 並開啟開關。
 3. 如果原本已經開著、只是剛更新版本，先關掉再重開一次，或直接重開 Antigravity，新版才會載入。
 
 ### 2. 如何開啟右側面板（用搜尋的）
 
-1. 在本機對話或歡迎畫面，按 `Ctrl+Shift+B`（或點右上角的 **Toggle Side Panel**）叫出右側欄。
-2. 如果右側欄已經開著其他分頁，點上方 `+`（**New Tab**）開一個新分頁。
-3. 在 `Search or enter a URL` 搜尋框輸入 `Context Meter`，點 **Plugins** 區塊底下的 **Context Meter** 就能打開面板（下方 **Web** 區塊的 `Search Google for "Context Meter"` 不要點）。
-4. **遠端主機對話的例外狀況**：Antigravity 在遠端主機的 AGY 對話下不支援本機外掛，右側欄搜尋不到 **Context Meter**。這時改從 Windows 懸浮膠囊點選「在側邊欄開啟資訊面板」，程式會自動改開一個獨立的精簡視窗。
+1. 在本機對話或歡迎畫面，按 `Ctrl+Shift+B`（或點右上角的 **切換側邊面板**）叫出右側欄。
+2. 如果右側欄已經開著其他分頁，點上方 `+`（**新分頁**）開一個新分頁。
+3. 在 `搜尋或輸入 URL` 搜尋框輸入 `Context Meter`，點 **外掛程式** 區塊底下的 **Context Meter** 就能打開面板（下方的 `透過 Google 搜尋「Context Meter」` 不要點）。
+4. **遠端主機對話的例外狀況**：Antigravity 在遠端主機的 AGY 對話下不支援本機外掛，右側欄搜尋不到 **Context Meter**。這時改從 Windows 懸浮膠囊點選「在側邊面板開啟資訊面板」，程式會自動改開一個獨立的精簡視窗。
 
 ### 3. 如何開關懸浮列（僅 Windows）
 
@@ -70,21 +74,24 @@
   - 於 `sidecars/raw.js` 補齊 `MODEL_PLACEHOLDER_M556`–`M559`、`M561`、`M562` 備援名稱、`M561` / `M562` Tiered 分流版顯示覆寫與 `helium` API 定價規則。
 - **修正功能錯位與跨環境點選穩定性（v0.4.2 修正）**：
   - 右側欄改以搜尋框 `Context Meter` 開啟並排除 Google 網頁搜尋；遠端對話自動降級為 `127.0.0.1` 單次短效交換碼驗證之 Edge App Mode 獨立停靠視窗。
-  - 調升頂部 BFS 深度上限、統一 `DwmGetWindowAttribute` 基準、補齊 Per-Monitor DPI V2 與多螢幕工作區夾緊，並強化「開啟該外掛頁面」穩定度與「懸浮列：開」藍底白字樣式。
+  - 調升頂部 BFS 深度上限、統一 `DwmGetWindowAttribute` 基準、補齊 Per-Monitor DPI V2 與多螢幕工作區夾緊，並強化「開啟該外掛程式頁面」穩定度與「懸浮列：開」藍底白字樣式。
 - **4 分頁隔離、上下文組成拆解、速度對比與雙主題設定（v1.0.0 新增）**：
   - 右側面板升級為 `即時監控` / `用量統計` / `速度對比` / `外掛設定` 4 個頂層分頁（採惰性載入與分頁 30 秒輪詢）；`[監控對話]` 移入 `#contextCard` 最上方並納入左側色條。
   - 新增「上下文組成拆解」（2 大層 × 10 主類 + 2 組可展開子項），優先解析 `generatorMetadata.tokenBreakdown` 與 `messagePrompts`，缺省時退回字元估算並對齊最新上下文總量校準。
   - `用量統計` 與 `速度對比` 各自抽出獨立 `[統計週期]` 資訊卡（5 檔含 `14 天`）；`用量統計` 未快取輸入文字不換色、長條左側採原色 + 40% 白色遮罩，金額估算標示 `USD` 並置於右上角總計／占比同行；新增 `[用量趨勢]` 每週 2 小時槽位熱力圖（`Token 用量 / 呼叫次數 / TTFT 延遲`；少於 7 天顯示「資料過少，無法顯示」）。
   - 新增 `速度對比`（中位數口徑、4 檔輸出長度分桶、`按日期`含 7 天基準差 / `按路由`嚴格區分 `modelId` / `按思考層級`，`n < 5` 標示樣本不足）。
-  - 精簡側邊欄頂欄為「上下文比例、懸浮列開關、重整按鈕」；新增 `外掛設定`（雙主題 `淺色 / 深色 / 隨應用`、額度追蹤目標選單、懸浮列「上下文視窗組成拆解」顯示／隱藏開關）；`overlay.ps1` 修復深色 `ComboBox` `ControlTemplate` 並加入獨立拆解資訊卡。
+  - 精簡側邊欄頂欄為「上下文比例、懸浮列開關、重整按鈕」；新增 `外掛設定`（雙主題 `淺色 / 深色 / 隨應用`、額度追蹤目標選單、懸浮列「上下文視窗組成拆解」顯示／隱藏開關）；`overlay.ps1` 修復深色 `ComboBox` `ControlTemplate`（與關閉態 `ItemTemplate` 亂碼）並加入獨立拆解資訊卡。
+  - **API Key 模型代號補齊（`sidecars/raw.js`）**：新增 `M461`–`M468`、`M37` 顯示名稱並修正 `M669`（`Gemini Helium (Orchestrator)`）。
+  - **全域多語系（i18n）與跟隨應用語言（`i18n/`、`sidecars/panel/i18n.mjs`）**：內建 `English` / `繁體中文` / `简体中文` 三語檔，預設讀取 Antigravity `app_storage.json["agy.locale"]` 並退回系統語系（`隨應用`）；`外掛設定` 提供語言切換（順序：`English` / `繁體中文` / `简体中文` / `隨應用`），側邊欄與 Windows 懸浮列（`Apply-OverlayLabels`）即時同步切換。
+  - **Antigravity v2.43.1 多語 UIA 適配與穩定度修復（`overlay.ps1`）**：建立三語 `$uiaI18n` 匹配表（涵蓋 `外掛程式` / `插件` / `Plugins` 與官方側邊面板／分頁譯名）、納入 `ControlType::Hyperlink` 並限縮 `開啟該外掛程式頁面` 點擊區域；修復 `Find-SearchContextMeterResult` 因 `$matches` 自動變數衝突誤降級開啟 Edge 的問題，並補齊 `透過 Google 搜尋` 排除樣式。
 
 ### 1.2 三層互動介面
 
 | 介面層級 | 檔案位置 | 功能說明 |
 | --- | --- | --- |
 | 桌面懸浮狀態膠囊（紅框） | `sidecars/panel/overlay.ps1` | Windows 原生 WPF 懸浮膠囊，預設自動對齊主對話標題列選項按鈕左側並隨側欄開關動態跟隨，支援右鍵拖曳調整位置並持久化至 `settings.json`，僅在 Antigravity 作用中顯示。即時顯示追蹤配額池百分比與週期（`5h` / `7d`）、上下文使用率、即時 `tok/s` 與累計 Token。 |
-| 精簡資訊下拉面板（橘框） | `sidecars/panel/overlay.ps1` | 左鍵點擊懸浮膠囊展開。支援「自動跟隨目前對話」與手動切換對話選單、追蹤配額池下拉切換、7 項核心數據總覽、`在側邊欄開啟資訊面板`、`重新整理（對話＋額度）`、`定位模式（重設／恢復自動對齊）`、`隱藏懸浮列`，以及 `開啟該外掛頁面`（透過 UIA 自動依序點選 `Plugins` → `Installed` → `Context & Token Meter`）。 |
-| 原生右側輔助面板（`AUX_PANE`） | `sidecars/panel/index.html`、`app.js`、`styles.css` | 整合於 Antigravity 右側邊欄的 4 分頁儀表板（`即時監控` / `用量統計` / `速度對比` / `外掛設定`），提供懸浮列開關、雙主題切換、上下文進度／快取拆解／10 類上下文組成拆解、最近 12 步明細表、官方配額池重置倒數與追蹤釘選、5 檔各模型用量分佈（未快取橘色強化、金額移至右上角），以及中位數速度對比分析。 |
+| 精簡資訊下拉面板（橘框） | `sidecars/panel/overlay.ps1` | 左鍵點擊懸浮膠囊展開。支援「自動跟隨目前對話」與手動切換對話選單、5 項核心數據總覽、獨立「上下文視窗組成拆解」資訊卡、即時多語同步、`在側邊面板開啟資訊面板`、`重新整理（對話＋額度）`、`定位模式（重設／恢復自動對齊）`、`隱藏懸浮列`，以及 `開啟該外掛程式頁面`（透過區域限縮 UIA 自動依序點選 `外掛程式` → `已安裝` → `Context & Token Meter`）。 |
+| 原生右側輔助面板（`AUX_PANE`） | `sidecars/panel/index.html`、`app.js`、`styles.css` | 整合於 Antigravity 右側邊欄的 4 分頁儀表板（`即時監控` / `用量統計` / `速度對比` / `外掛設定`），提供懸浮列開關、雙主題與顯示語言切換、額度追蹤目標選單、上下文進度／快取拆解／10 類上下文組成拆解、最近 12 步明細表、官方配額池重置倒數與追蹤釘選、5 檔各模型用量分佈（長條原色 + 40% 白色遮罩、右上角 `USD` 金額）、每週時段熱力圖，以及中位數速度對比分析。 |
 
 ### 1.3 儲存庫目錄結構
 
@@ -99,16 +106,21 @@ Antigravity-Context-Meter/
 │   ├── logo.svg                # 外掛圖示
 │   ├── screenshot-overlay.png  # Windows 桌面浮動視窗截圖
 │   └── screenshot-panel.png    # 右側輔助面板截圖
+├── i18n/
+│   ├── en.json                 # 英文語系檔
+│   ├── zh-TW.json              # 繁體中文語系檔
+│   └── zh-CN.json              # 簡體中文語系檔
 └── sidecars/
     ├── raw.js                  # 模型備援名稱、顯示覆寫與 API 定價規則表
     └── panel/
         ├── sidecar.json        # Sidecar AUX_PANE 宣告
-        ├── main.mjs            # Node.js 本機 HTTP 伺服器與 Windows 懸浮列管理
+        ├── main.mjs            # Node.js 本機 HTTP 伺服器、i18n API 與懸浮列管理
+        ├── i18n.mjs            # 共用語系偵測、載入與佔位符模組
         ├── metrics.mjs         # 127.0.0.1 RPC 客戶端與遙測計算模組
-        ├── metrics.test.mjs    # 19 項核心單元測試
+        ├── metrics.test.mjs    # 21 項核心單元測試
         ├── index.html          # 右側輔助面板頁面
         ├── styles.css          # 面板樣式
-        ├── app.js              # 前端輪詢與渲染邏輯
+        ├── app.js              # 前端輪詢與多語渲染邏輯
         └── overlay.ps1         # Windows WPF 懸浮狀態膠囊與選單
 ```
 
@@ -122,10 +134,10 @@ Antigravity-Context-Meter/
 
 ```text
 請幫我將這個專案（https://github.com/kermit548/Antigravity-Context-Meter）安裝為 Google Antigravity 的本機外掛：
-1. 把本儲存庫複製到 "%USERPROFILE%\.gemini\config\plugins\context-meter"（macOS/Linux 為 "~/.gemini/config/plugins/context-meter"），保留 plugin.json、assets/ 與 sidecars/ 完整結構。
+1. 把本儲存庫複製到 "%USERPROFILE%\.gemini\config\plugins\context-meter"（macOS/Linux 為 "~/.gemini/config/plugins/context-meter"），保留 plugin.json、assets/、i18n/ 與 sidecars/ 完整結構。
 2. 執行單元測試 "node --test sidecars/panel/metrics.test.mjs" 確認通過。
 3. 若為 Windows 環境，執行 "powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File sidecars/panel/overlay.ps1 -DryRun" 確認輸出 OVERLAY_DRYRUN_OK。
-4. 請勿修改 app.asar、language_server 或手動編輯 ~/.gemini/config/config.json；完成後提醒我於 Antigravity 的 Plugins 中啟用 Context & Token Meter。
+4. 請勿修改 app.asar、language_server 或手動編輯 ~/.gemini/config/config.json；完成後提醒我於 Antigravity 的「外掛程式」中啟用 Context & Token Meter。
 ```
 
 ### 2.2 AI Agent 執行的標準步驟
@@ -138,8 +150,8 @@ Antigravity-Context-Meter/
   node --test sidecars/panel/metrics.test.mjs
   powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File sidecars/panel/overlay.ps1 -DryRun
   ```
-  預期輸出為 `19` 項測試全數通過，且 `-DryRun` 輸出 `OVERLAY_DRYRUN_OK`。
-- **啟用外掛**：通知使用者前往 Antigravity 的 **Plugins > Installed** 啟用 **Context & Token Meter**（若原本已啟用，需先停用再重新啟用或重開 Antigravity 以重新載入 Sidecar）。
+  預期輸出為 `21` 項測試全數通過，且 `-DryRun` 輸出 `OVERLAY_DRYRUN_OK`。
+- **啟用外掛**：通知使用者前往 Antigravity 的 **外掛程式 > 已安裝** 啟用 **Context & Token Meter**（若原本已啟用，需先停用再重新啟用或重開 Antigravity 以重新載入 Sidecar）。
 
 ---
 

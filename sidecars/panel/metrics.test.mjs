@@ -1,5 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  SUPPORTED_LOCALES,
+  buildOverlayLabels,
+  detectAntigravityAppLocale,
+  formatMessage,
+  loadLocaleCatalog,
+  normalizeLocale,
+  normalizeLocalePref,
+  resolveEffectiveLocale,
+} from './i18n.mjs';
 import {
   USAGE_WINDOWS_MS,
   aggregateModelUsage,
@@ -1015,4 +1028,78 @@ test('getUsageDistribution exposes hasEnoughPeriod and heatmap only for >= 7d wi
   assert.equal(d7d.hasEnoughPeriod, true);
   assert.equal(d7d.heatmap.matrix.length, 7);
   assert.equal(d7d.heatmap.matrix[0].length, 12);
+});
+
+test('i18n catalogs have identical non-empty keys across en, zh-TW, and zh-CN', () => {
+  const catalogs = Object.fromEntries(SUPPORTED_LOCALES.map((loc) => [loc, loadLocaleCatalog(loc)]));
+  const enKeys = Object.keys(catalogs.en).sort();
+  assert.ok(enKeys.length >= 150);
+
+  for (const loc of SUPPORTED_LOCALES) {
+    const keys = Object.keys(catalogs[loc]).sort();
+    assert.deepEqual(keys, enKeys, `Key mismatch in i18n/${loc}.json`);
+    for (const k of keys) {
+      assert.equal(typeof catalogs[loc][k], 'string', `Non-string value for ${loc}.${k}`);
+      assert.ok(catalogs[loc][k].trim().length > 0, `Empty value for ${loc}.${k}`);
+    }
+  }
+});
+
+test('i18n locale normalization, app_storage detection, priority, formatting, and overlay labels', () => {
+  assert.equal(normalizeLocale('zh-TW'), 'zh-TW');
+  assert.equal(normalizeLocale('zh_HK'), 'zh-TW');
+  assert.equal(normalizeLocale('zh-Hant-TW'), 'zh-TW');
+  assert.equal(normalizeLocale('zh-CN'), 'zh-CN');
+  assert.equal(normalizeLocale('zh-SG'), 'zh-CN');
+  assert.equal(normalizeLocale('zh-Hans'), 'zh-CN');
+  assert.equal(normalizeLocale('zh'), 'zh-CN');
+  assert.equal(normalizeLocale('en-US'), 'en');
+  assert.equal(normalizeLocale('ja-JP'), 'en');
+  assert.equal(normalizeLocalePref('zh-TW'), 'zh-TW');
+  assert.equal(normalizeLocalePref('fr'), 'auto');
+
+  const dir = mkdtempSync(join(tmpdir(), 'cm-i18n-test-'));
+  try {
+    const storagePath = join(dir, 'app_storage.json');
+    writeFileSync(storagePath, JSON.stringify({ 'agy.locale': 'zh-TW' }), 'utf-8');
+    const detectedApp = detectAntigravityAppLocale({ appStoragePath: storagePath, fallbackLocale: 'en-US' });
+    assert.deepEqual(detectedApp, { locale: 'zh-TW', source: 'app_storage', raw: 'zh-TW' });
+
+    writeFileSync(storagePath, JSON.stringify({}), 'utf-8');
+    const detectedFallback = detectAntigravityAppLocale({ appStoragePath: storagePath, fallbackLocale: 'zh-CN' });
+    assert.deepEqual(detectedFallback, { locale: 'zh-CN', source: 'system', raw: 'zh-CN' });
+
+    assert.equal(
+      resolveEffectiveLocale({ uiLocalePref: 'en', appLocale: detectedApp, clientLocale: 'zh-CN' }),
+      'en'
+    );
+    assert.equal(
+      resolveEffectiveLocale({ uiLocalePref: 'auto', appLocale: detectedApp, clientLocale: 'en-US' }),
+      'zh-TW'
+    );
+    assert.equal(
+      resolveEffectiveLocale({ uiLocalePref: 'auto', appLocale: detectedFallback, clientLocale: 'en-US' }),
+      'en'
+    );
+    assert.equal(
+      resolveEffectiveLocale({ uiLocalePref: 'auto', appLocale: detectedFallback, clientLocale: '' }),
+      'zh-CN'
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  const enCat = loadLocaleCatalog('en');
+  const twCat = loadLocaleCatalog('zh-TW');
+  assert.equal(formatMessage({ hi: 'Hello {name}' }, enCat, 'hi', { name: 'AGY' }), 'Hello AGY');
+  assert.equal(formatMessage({}, enCat, 'tabs.tab1'), enCat['tabs.tab1']);
+  assert.equal(formatMessage({}, {}, 'missing.key'), 'missing.key');
+
+  const ovTw = buildOverlayLabels(twCat, enCat);
+  assert.equal(ovTw.quota, twCat['overlay.quota']);
+  assert.equal(ovTw.noModelResponse, twCat['overlay.noModelResponse']);
+  assert.equal(ovTw.untitledConv, twCat['overlay.untitledConv']);
+  assert.equal(ovTw.currentConv, twCat['overlay.currentConv']);
+  assert.equal(Object.keys(ovTw.breakdownLabels).length, 10);
+  assert.equal(ovTw.breakdownLabels.systemPrompt, twCat['ctx.cat.systemPrompt']);
 });

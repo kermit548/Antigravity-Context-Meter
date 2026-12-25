@@ -358,6 +358,31 @@ $labels = ConvertFrom-Json @'
 }
 '@
 
+$uiaI18n = ConvertFrom-Json @'
+{
+  "leftNavNames": [
+    "Application Menu", "Toggle Sidebar", "Go Back", "Go Forward", "Search Conversations",
+    "\u61c9\u7528\u7a0b\u5f0f\u9078\u55ae", "\u5207\u63db\u5074\u908a\u6b04", "\u8fd4\u56de", "\u524d\u9032", "\u641c\u5c0b\u5c0d\u8a71",
+    "\u5e94\u7528\u7a0b\u5e8f\u83dc\u5355", "\u5207\u6362\u4fa7\u8fb9\u680f", "\u540e\u9000", "\u524d\u8fdb", "\u641c\u7d22\u5bf9\u8bdd"
+  ],
+  "windowCtrlNames": [
+    "Minimize", "Restore", "Maximize", "Close",
+    "\u6700\u5c0f\u5316", "\u9084\u539f", "\u6700\u5927\u5316", "\u95dc\u9589",
+    "\u8fd8\u539f", "\u5173\u95ed"
+  ],
+  "pluginsNavPattern": "^(Plugins|Customizations|Extensions|\u5916\u639b\u7a0b\u5f0f|\u5916\u639b|\u64f4\u5145\u529f\u80fd|\u63d2\u4ef6|\u6269\u5c55)(\\b|\\s|$)",
+  "pluginsExactNames": ["Plugins", "\u5916\u639b\u7a0b\u5f0f", "\u63d2\u4ef6"],
+  "installedNames": ["Installed", "\u5df2\u5b89\u88dd", "\u5df2\u5b89\u88c5"],
+  "pluginsSearchPattern": "Search plugins|\u641c\u5c0b\u5916\u639b\u7a0b\u5f0f|\u641c\u5c0b\u5916\u639b|\u641c\u5c0b\u64f4\u5145\u529f\u80fd|\u641c\u7d22\u63d2\u4ef6|\u641c\u7d22\u6269\u5c55",
+  "sidePanelTogglePattern": "^(Toggle Side Panel|\u5207\u63db\u5074\u908a\u9762\u677f|\u5207\u63db\u5074\u9762\u677f|\u5207\u63db\u5074\u908a\u6b04\u9762\u677f|\u5207\u6362\u4fa7\u8fb9\u9762\u677f|\u5207\u6362\u4fa7\u8fb9\u680f\u9762\u677f|\u663e\u793a/\u9690\u85cf\u4fa7\u8fb9\u680f)(\\b|$)",
+  "overviewTogglePattern": "Toggle Overview Panel|^Overview(\\b|$)|\u5207\u63db\u300c\u7e3d\u89bd\u300d\u9762\u677f|\u5207\u63db\u7e3d\u89bd\u9762\u677f|\u5207\u6362\u201c\u6982\u89c8\u201d\u9762\u677f|\u5207\u6362\u6982\u89c8\u9762\u677f|\u663e\u793a/\u9690\u85cf\u6982\u89c8\u9762\u677f",
+  "newTabPattern": "^(New Tab|Add Tab|Open New Tab|\u65b0\u589e\u5206\u9801|\u65b0\u5206\u9801|\u958b\u555f\u65b0\u5206\u9801|\u65b0\u5efa\u6a19\u7c64\u9801|\u65b0\u5efa\u6807\u7b7e\u9875|\u65b0\u6807\u7b7e\u9875|\u6253\u5f00\u65b0\u6807\u7b7e\u9875)$",
+  "localSearchBoxPattern": "Search or enter a URL|Search for something to open|\u641c\u5c0b\u6216\u8f38\u5165\\s*URL|\u641c\u5c0b\u6216\u8f38\u5165\u7db2\u5740|\u641c\u5c0b\u8981\u958b\u555f\u7684\u5167\u5bb9|\u641c\u7d22\u6216\u8f93\u5165\\s*URL|\u641c\u7d22\u6216\u8f93\u5165\u7f51\u5740|\u641c\u7d22\u8981\u6253\u5f00\u7684\u5185\u5bb9",
+  "remoteSearchBoxPattern": "Search tabs,\\s*files and more|\u641c\u5c0b\u5206\u9801[\u3001,]\\s*\u6a94\u6848|\u641c\u5c0b\u6a19\u7c64\u9801[\u3001,]\\s*\u6a94\u6848|\u641c\u7d22\u6807\u7b7e\u9875[\u3001,]\\s*\u6587\u4ef6",
+  "excludeSearchResultPattern": "Search Google|Google\\s*\u641c\u5c0b|Google\\s*\u641c\u7d22|\u4f7f\u7528\\s*Google\\s*\u641c\u5c0b|\u900f\u904e\\s*Google\\s*\u641c\u5c0b|\u5728\\s*Google\\s*\u4e0a?\u641c\u5c0b|\u4f7f\u7528\\s*Google\\s*\u641c\u7d22|\u901a\u8fc7\\s*Google\\s*\u641c\u7d22|\u5728\\s*Google\\s*\u4e2d?\u641c\u7d22|Close Context Meter|\u95dc\u9589\\s*Context Meter|\u5173\u95ed\\s*Context Meter"
+}
+'@
+
 function Get-ArcPath {
     param([double]$Pct)
     if ($Pct -le 0) { return "" }
@@ -376,8 +401,8 @@ function Format-CompactTokens {
     return ([Math]::Round($Num)).ToString()
 }
 
-$LEFT_NAV_BUTTON_NAMES = @('Application Menu', 'Toggle Sidebar', 'Go Back', 'Go Forward', 'Search Conversations')
-$WINDOW_CTRL_BUTTON_NAMES = @('Minimize', 'Restore', 'Maximize', 'Close')
+$LEFT_NAV_BUTTON_NAMES = @($uiaI18n.leftNavNames)
+$WINDOW_CTRL_BUTTON_NAMES = @($uiaI18n.windowCtrlNames)
 
 function Get-WindowScaleFromDpi {
     param([IntPtr]$Hwnd)
@@ -652,7 +677,7 @@ $menuXaml = @'
               </ToggleButton>
               <ContentPresenter x:Name="ContentSite" IsHitTestVisible="False"
                                 Content="{TemplateBinding SelectionBoxItem}"
-                                ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                ContentTemplate="{TemplateBinding ItemTemplate}"
                                 Margin="8,4,24,4" VerticalAlignment="Center" HorizontalAlignment="Left"
                                 TextElement.Foreground="{DynamicResource CmComboFgBrush}"/>
               <Popup x:Name="Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}"
@@ -677,8 +702,14 @@ $menuXaml = @'
       <DropShadowEffect Color="#000000" BlurRadius="16" ShadowDepth="3" Opacity="0.18"/>
     </Border.Effect>
     <StackPanel>
-      <ComboBox x:Name="MenuConvCombo" DisplayMemberPath="Label" SelectedValuePath="Id"
-                FontSize="11" Margin="2,0,2,5" Padding="6,3"/>
+      <ComboBox x:Name="MenuConvCombo" SelectedValuePath="Id"
+                FontSize="11" Margin="2,0,2,5" Padding="6,3">
+        <ComboBox.ItemTemplate>
+          <DataTemplate>
+            <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis"/>
+          </DataTemplate>
+        </ComboBox.ItemTemplate>
+      </ComboBox>
       <TextBlock x:Name="MenuModelHeader" Text="..." FontSize="10.5" FontWeight="SemiBold" Foreground="#64748B" Margin="4,0,4,5" TextTrimming="CharacterEllipsis"/>
       <Border x:Name="MenuStatsBox" Background="#F8FAFC" CornerRadius="8" Padding="4">
         <StackPanel>
@@ -769,7 +800,8 @@ $UiaInteractiveCondition = [System.Windows.Automation.OrCondition]::new([System.
     [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::TabItem),
     [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::MenuItem),
     [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button),
-    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
+    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem),
+    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Hyperlink)
 ))
 
 $script:brushConverter = [System.Windows.Media.BrushConverter]::new()
@@ -777,6 +809,31 @@ $script:brushConverter = [System.Windows.Media.BrushConverter]::new()
 function New-HexBrush {
     param([string]$Hex)
     return $script:brushConverter.ConvertFromString($Hex)
+}
+
+function Apply-OverlayLabels {
+    param($NewLabels, [string]$Locale = '')
+    if (-not $NewLabels) { return }
+    $script:labels = $NewLabels
+    $menuWin.FindName('LblQuota').Text = $script:labels.quota
+    $menuWin.FindName('LblCtx').Text = $script:labels.ctx
+    $menuWin.FindName('LblBreakdownTitle').Text = $script:labels.breakdownTitle
+    $menuWin.FindName('LblSpeed').Text = $script:labels.speed
+    $menuWin.FindName('LblTokens').Text = $script:labels.tokens
+    $menuWin.FindName('LblCache').Text = $script:labels.cache
+    $capsuleWin.FindName('CapsuleRoot').ToolTip = $script:labels.capsuleTooltip
+    $menuWin.FindName('BtnMoreInfo').Content = $script:labels.moreInfo
+    $menuWin.FindName('BtnRefresh').Content = $script:labels.refresh
+    $menuWin.FindName('BtnHide').Content = $script:labels.hideBar
+    $menuWin.FindName('BtnPluginPage').Content = $script:labels.openPluginPage
+    $alignBtn = $menuWin.FindName('BtnAlignMode')
+    if ($alignBtn) {
+        $isManual = ($null -ne $state -and $state.posMode -eq 'manual')
+        $alignBtn.Content = if ($isManual) { $script:labels.alignManual } else { $script:labels.alignAuto }
+    }
+    if ($null -ne $state -and $Locale) {
+        $state.appliedLocale = $Locale
+    }
 }
 
 function Apply-OverlayTheme {
@@ -1025,6 +1082,143 @@ if ($DryRun) {
             throw "DryRun resource missing: $rk"
         }
     }
+    $dryCombo = $menuWin.FindName('MenuConvCombo')
+    if (-not $dryCombo.ItemTemplate) {
+        throw "DryRun MenuConvCombo ItemTemplate missing"
+    }
+    $dryCombo.ItemsSource = @([PSCustomObject]@{ Id = ''; Label = 'Test Label' })
+    $dryCombo.SelectedValue = ''
+    $i18nSamples = ConvertFrom-Json @'
+{
+  "localZhTw": "\u641c\u5c0b\u8981\u958b\u555f\u7684\u5167\u5bb9 \u641c\u5c0b\u6216\u8f38\u5165 URL",
+  "localZhCn": "\u641c\u7d22\u8981\u6253\u5f00\u7684\u5185\u5bb9 \u641c\u7d22\u6216\u8f93\u5165 URL",
+  "remoteZhTw": "\u641c\u5c0b\u5206\u9801\u3001\u6a94\u6848\u548c\u66f4\u591a\u9805\u76ee",
+  "remoteZhCn": "\u641c\u7d22\u6807\u7b7e\u9875\u3001\u6587\u4ef6\u548c\u66f4\u591a",
+  "pluginsZhTw": "\u5916\u639b\u7a0b\u5f0f",
+  "pluginsZhCn": "\u63d2\u4ef6",
+  "installedZhTw": "\u5df2\u5b89\u88dd",
+  "installedZhCn": "\u5df2\u5b89\u88c5",
+  "pluginsSearchZhTw": "\u641c\u5c0b\u5916\u639b\u7a0b\u5f0f...",
+  "pluginsSearchZhCn": "\u641c\u7d22\u63d2\u4ef6...",
+  "sidePanelZhTw": "\u5207\u63db\u5074\u908a\u9762\u677f",
+  "sidePanelAltZhTw": "\u5207\u63db\u5074\u9762\u677f",
+  "sidePanelZhCn": "\u5207\u6362\u4fa7\u8fb9\u9762\u677f",
+  "sidePanelAltZhCn": "\u663e\u793a/\u9690\u85cf\u4fa7\u8fb9\u680f",
+  "overviewZhTw": "\u5207\u63db\u300c\u7e3d\u89bd\u300d\u9762\u677f",
+  "overviewZhCn": "\u5207\u6362\u201c\u6982\u89c8\u201d\u9762\u677f",
+  "overviewAltZhCn": "\u663e\u793a/\u9690\u85cf\u6982\u89c8\u9762\u677f",
+  "newTabZhTw": "\u65b0\u589e\u5206\u9801",
+  "newTabAltZhTw": "\u65b0\u5206\u9801",
+  "newTabZhCn": "\u65b0\u5efa\u6807\u7b7e\u9875",
+  "newTabAltZhCn": "\u65b0\u6807\u7b7e\u9875",
+  "exclGoogleZhTw": "\u4f7f\u7528 Google \u641c\u5c0b \"Context Meter\"",
+  "exclViaGoogleZhTw": "\u900f\u904e Google \u641c\u5c0b\u300cContext Meter\u300d",
+  "exclGoogleZhCn": "\u4f7f\u7528 Google \u641c\u7d22 \"Context Meter\"",
+  "exclCloseZhTw": "\u95dc\u9589 Context Meter",
+  "toggleSidebarZhTw": "\u5207\u63db\u5074\u908a\u6b04",
+  "minZhTw": "\u6700\u5c0f\u5316",
+  "restoreZhTw": "\u9084\u539f",
+  "closeZhTw": "\u95dc\u9589"
+}
+'@
+    foreach ($pair in @(
+        @{ Pat = $uiaI18n.localSearchBoxPattern; Val = $i18nSamples.localZhTw; Label = 'localZhTw' },
+        @{ Pat = $uiaI18n.localSearchBoxPattern; Val = $i18nSamples.localZhCn; Label = 'localZhCn' },
+        @{ Pat = $uiaI18n.localSearchBoxPattern; Val = 'Search or enter a URL'; Label = 'localEn' },
+        @{ Pat = $uiaI18n.remoteSearchBoxPattern; Val = $i18nSamples.remoteZhTw; Label = 'remoteZhTw' },
+        @{ Pat = $uiaI18n.remoteSearchBoxPattern; Val = $i18nSamples.remoteZhCn; Label = 'remoteZhCn' },
+        @{ Pat = $uiaI18n.remoteSearchBoxPattern; Val = 'Search tabs, files and more'; Label = 'remoteEn' },
+        @{ Pat = $uiaI18n.pluginsNavPattern; Val = $i18nSamples.pluginsZhTw; Label = 'pluginsZhTw' },
+        @{ Pat = $uiaI18n.pluginsNavPattern; Val = $i18nSamples.pluginsZhCn; Label = 'pluginsZhCn' },
+        @{ Pat = $uiaI18n.pluginsNavPattern; Val = 'Plugins'; Label = 'pluginsEn' },
+        @{ Pat = $uiaI18n.pluginsSearchPattern; Val = $i18nSamples.pluginsSearchZhTw; Label = 'pluginsSearchZhTw' },
+        @{ Pat = $uiaI18n.pluginsSearchPattern; Val = $i18nSamples.pluginsSearchZhCn; Label = 'pluginsSearchZhCn' },
+        @{ Pat = $uiaI18n.pluginsSearchPattern; Val = 'Search plugins...'; Label = 'pluginsSearchEn' },
+        @{ Pat = $uiaI18n.sidePanelTogglePattern; Val = $i18nSamples.sidePanelZhTw; Label = 'sidePanelZhTw' },
+        @{ Pat = $uiaI18n.sidePanelTogglePattern; Val = $i18nSamples.sidePanelAltZhTw; Label = 'sidePanelAltZhTw' },
+        @{ Pat = $uiaI18n.sidePanelTogglePattern; Val = $i18nSamples.sidePanelZhCn; Label = 'sidePanelZhCn' },
+        @{ Pat = $uiaI18n.sidePanelTogglePattern; Val = $i18nSamples.sidePanelAltZhCn; Label = 'sidePanelAltZhCn' },
+        @{ Pat = $uiaI18n.sidePanelTogglePattern; Val = 'Toggle Side Panel'; Label = 'sidePanelEn' },
+        @{ Pat = $uiaI18n.overviewTogglePattern; Val = $i18nSamples.overviewZhTw; Label = 'overviewZhTw' },
+        @{ Pat = $uiaI18n.overviewTogglePattern; Val = $i18nSamples.overviewZhCn; Label = 'overviewZhCn' },
+        @{ Pat = $uiaI18n.overviewTogglePattern; Val = $i18nSamples.overviewAltZhCn; Label = 'overviewAltZhCn' },
+        @{ Pat = $uiaI18n.overviewTogglePattern; Val = 'Toggle Overview Panel'; Label = 'overviewEn' },
+        @{ Pat = $uiaI18n.newTabPattern; Val = $i18nSamples.newTabZhTw; Label = 'newTabZhTw' },
+        @{ Pat = $uiaI18n.newTabPattern; Val = $i18nSamples.newTabAltZhTw; Label = 'newTabAltZhTw' },
+        @{ Pat = $uiaI18n.newTabPattern; Val = $i18nSamples.newTabZhCn; Label = 'newTabZhCn' },
+        @{ Pat = $uiaI18n.newTabPattern; Val = $i18nSamples.newTabAltZhCn; Label = 'newTabAltZhCn' },
+        @{ Pat = $uiaI18n.newTabPattern; Val = 'New Tab'; Label = 'newTabEn' },
+        @{ Pat = $uiaI18n.excludeSearchResultPattern; Val = $i18nSamples.exclGoogleZhTw; Label = 'exclGoogleZhTw' },
+        @{ Pat = $uiaI18n.excludeSearchResultPattern; Val = $i18nSamples.exclViaGoogleZhTw; Label = 'exclViaGoogleZhTw' },
+        @{ Pat = $uiaI18n.excludeSearchResultPattern; Val = $i18nSamples.exclGoogleZhCn; Label = 'exclGoogleZhCn' },
+        @{ Pat = $uiaI18n.excludeSearchResultPattern; Val = 'Search Google for Context Meter'; Label = 'exclGoogleEn' },
+        @{ Pat = $uiaI18n.excludeSearchResultPattern; Val = $i18nSamples.exclCloseZhTw; Label = 'exclCloseZhTw' }
+    )) {
+        if ($pair.Val -inotmatch $pair.Pat) {
+            throw "DryRun i18n regex mismatch for $($pair.Label)"
+        }
+    }
+    foreach ($instName in @($i18nSamples.installedZhTw, $i18nSamples.installedZhCn, 'Installed')) {
+        if (@($uiaI18n.installedNames) -inotcontains $instName) {
+            throw "DryRun installedNames missing expected entry"
+        }
+    }
+    $btnsZhTw = @(
+        @{ Name = $i18nSamples.toggleSidebarZhTw; Left = 58; Right = 86; Top = 8; Bottom = 36; Width = 28; Height = 28 },
+        @{ Name = $i18nSamples.sidePanelZhTw; Left = 1148; Right = 1176; Top = 8; Bottom = 36; Width = 28; Height = 28 },
+        @{ Name = $i18nSamples.minZhTw; Left = 1180; Right = 1208; Top = 8; Bottom = 36; Width = 28; Height = 28 },
+        @{ Name = $i18nSamples.closeZhTw; Left = 1244; Right = 1272; Top = 0; Bottom = 36; Width = 28; Height = 36 }
+    )
+    $anchorZhTw = Resolve-TopBarAnchorLeftPx -Buttons $btnsZhTw -Bounds $mockBounds -ScaleX 1.0
+    if ($anchorZhTw -ne 1148.0) { throw "DryRun Resolve-TopBarAnchorLeftPx zh-TW expected 1148, got $anchorZhTw" }
+    $btnsZhTwWinOnly = @(
+        @{ Name = $i18nSamples.minZhTw; Left = 1180; Right = 1208; Top = 8; Bottom = 36; Width = 28; Height = 28 },
+        @{ Name = $i18nSamples.restoreZhTw; Left = 1212; Right = 1240; Top = 8; Bottom = 36; Width = 28; Height = 28 },
+        @{ Name = $i18nSamples.closeZhTw; Left = 1244; Right = 1272; Top = 0; Bottom = 36; Width = 28; Height = 36 }
+    )
+    $anchorZhTwWinOnly = Resolve-TopBarAnchorLeftPx -Buttons $btnsZhTwWinOnly -Bounds $mockBounds -ScaleX 1.0
+    if ($null -ne $anchorZhTwWinOnly) { throw "DryRun Resolve-TopBarAnchorLeftPx zh-TW win-only expected null, got $anchorZhTwWinOnly" }
+    $mockSearchFound = New-Object System.Collections.ArrayList
+    foreach ($candName in @($i18nSamples.exclViaGoogleZhTw, 'Context Meter', 'Context & Token Meter extra')) {
+        if ($candName -imatch $uiaI18n.excludeSearchResultPattern) { continue }
+        if ($candName -inotmatch '^(Context Meter|Context & Token Meter)(\s|$)') { continue }
+        $rank = if ($candName -ieq 'Context Meter' -or $candName -ieq 'Context & Token Meter') { 0 } else { 1 }
+        [void]$mockSearchFound.Add([PSCustomObject]@{ Rank = $rank; Top = 163; Name = $candName })
+    }
+    $pickedSearch = ($mockSearchFound | Sort-Object -Property Rank, Top | Select-Object -First 1)
+    if ($mockSearchFound.Count -ne 2 -or $pickedSearch.Name -ne 'Context Meter') {
+        throw "DryRun search result ranking failed: count=$($mockSearchFound.Count) picked=$($pickedSearch.Name)"
+    }
+    $selfText = [System.IO.File]::ReadAllText($PSCommandPath, [System.Text.Encoding]::UTF8)
+    if ($selfText -match '(?m)^\s*\$matches\s*=') {
+        throw "DryRun detected assignment to automatic variable `$matches"
+    }
+    $mockEnLabels = [PSCustomObject]@{
+        quota = 'Model Quota'; ctx = 'Context Ratio'; breakdownTitle = 'Context Breakdown';
+        baseLabel = 'Base'; dynLabel = 'Dynamic'; speed = 'Output Speed'; tokens = 'Total Tokens';
+        cache = 'Cache Hit Rate'; moreInfo = 'Open in Side Panel'; refresh = 'Refresh';
+        hideBar = 'Hide Overlay'; openPluginPage = 'Open Plugin Page'; autoFollow = 'Follow active conversation';
+        autoQuota = 'Auto-track lowest'; capsuleTooltip = 'Tooltip EN'; alignAuto = 'Align Auto EN';
+        alignManual = 'Align Manual EN'; rounds = 'turns'; stepsUnit = 'steps'; loading = 'Loading...'
+    }
+    Apply-OverlayLabels -NewLabels $mockEnLabels -Locale 'en'
+    if ($menuWin.FindName('LblQuota').Text -ne 'Model Quota' -or $menuWin.FindName('BtnMoreInfo').Content -ne 'Open in Side Panel') {
+        throw "DryRun Apply-OverlayLabels EN failed"
+    }
+    $mockCnLabels = ConvertFrom-Json @'
+{
+  "quota": "\u6a21\u578b\u989d\u5ea6", "ctx": "\u4e0a\u4e0b\u6587\u4f7f\u7528\u6bd4\u4f8b", "breakdownTitle": "\u4e0a\u4e0b\u6587\u7a97\u53e3\u7ec4\u6210\u62c6\u89e3",
+  "baseLabel": "\u5e95\u5ea7", "dynLabel": "\u52a8\u6001", "speed": "\u8f93\u51fa\u901f\u5ea6", "tokens": "Token \u7d2f\u8ba1",
+  "cache": "\u7f13\u5b58\u547d\u4e2d\u7387", "moreInfo": "\u5728\u4fa7\u8fb9\u9762\u677f\u6253\u5f00", "refresh": "\u5237\u65b0",
+  "hideBar": "\u9690\u85cf\u60ac\u6d6e\u680f", "openPluginPage": "\u6253\u5f00\u63d2\u4ef6\u9875\u9762", "autoFollow": "\u81ea\u52a8\u8ddf\u968f",
+  "autoQuota": "\u81ea\u52a8\u8ffd\u8e2a", "capsuleTooltip": "CN Tip", "alignAuto": "CN Auto",
+  "alignManual": "CN Manual", "rounds": "R", "stepsUnit": "S", "loading": "..."
+}
+'@
+    Apply-OverlayLabels -NewLabels $mockCnLabels -Locale 'zh-CN'
+    if ($menuWin.FindName('LblQuota').Text -ne $mockCnLabels.quota -or $menuWin.FindName('BtnMoreInfo').Content -ne $mockCnLabels.moreInfo) {
+        throw "DryRun Apply-OverlayLabels zh-CN failed"
+    }
     Write-Output "OVERLAY_DRYRUN_OK"
     exit 0
 }
@@ -1081,6 +1275,7 @@ $state = @{
     showContextBreakdown = $true
     detectedAppTheme = ''
     appliedTheme = ''
+    appliedLocale = ''
     lastCtxStatusLevel = 'safe'
     lastLumSampleAt = [DateTime]::MinValue
     lastSampledLum = -1.0
@@ -1230,7 +1425,14 @@ function Update-OverlayBreakdownCard {
         [void]$row.Children.Add($dot)
 
         $nameTb = New-Object System.Windows.Controls.TextBlock
-        $nameTb.Text = [string]$cat.label
+        $catLabel = [string]$cat.label
+        if ($script:labels.breakdownLabels) {
+            $lblProp = $script:labels.breakdownLabels.PSObject.Properties[$key]
+            if ($lblProp -and $lblProp.Value) {
+                $catLabel = [string]$lblProp.Value
+            }
+        }
+        $nameTb.Text = $catLabel
         $nameTb.FontSize = 10
         $nameTb.Foreground = $fgBrush
         $nameTb.TextTrimming = [System.Windows.TextTrimming]::CharacterEllipsis
@@ -1272,6 +1474,10 @@ function Update-UiFromSnapshot {
             $state.detectedAppTheme = $det
         }
     }
+    $effLocale = if ($snap.effectiveLocale) { [string]$snap.effectiveLocale } else { '' }
+    if ($snap.overlayLabels -and $effLocale -ne $state.appliedLocale) {
+        Apply-OverlayLabels -NewLabels $snap.overlayLabels -Locale $effLocale
+    }
     $effTheme = Resolve-EffectiveOverlayTheme -AllowPixelSample $capsuleWin.IsVisible
     if ($effTheme -ne $state.appliedTheme) {
         Apply-OverlayTheme -Theme $effTheme
@@ -1311,8 +1517,21 @@ function Update-UiFromSnapshot {
     $totCompact = Format-CompactTokens -Num ([double]($totals.totalTokens))
     $capsuleWin.FindName('TotalTokText').Text = $totCompact
 
-    $activeTitle = if ($snap.activeConversation -and $snap.activeConversation.title) { $snap.activeConversation.title } else { '' }
-    $menuWin.FindName('MenuModelHeader').Text = "$($latest.modelLabel) · $(Format-CompactTokens -Num ([double]($latest.contextTokens))) / $(Format-CompactTokens -Num ([double]($latest.budgetTokens)))"
+    $activeTitle = ''
+    if ($snap.activeConversation) {
+        if ($snap.activeConversation.isUntitled -and $script:labels.untitledConv) {
+            $activeTitle = [string]$script:labels.untitledConv
+        } elseif ($snap.activeConversation.isCurrentFallback -and $script:labels.currentConv) {
+            $activeTitle = [string]$script:labels.currentConv
+        } elseif ($snap.activeConversation.title) {
+            $activeTitle = [string]$snap.activeConversation.title
+        }
+    }
+    $modelLbl = [string]$latest.modelLabel
+    if ($latest.hasModelResponse -eq $false -and $script:labels.noModelResponse) {
+        $modelLbl = [string]$script:labels.noModelResponse
+    }
+    $menuWin.FindName('MenuModelHeader').Text = "$modelLbl $([char]0x00B7) $(Format-CompactTokens -Num ([double]($latest.contextTokens))) / $(Format-CompactTokens -Num ([double]($latest.budgetTokens)))"
     $menuWin.FindName('ValCtx').Text = "$cPct%"
     $menuWin.FindName('ValSpeed').Text = $tpsVal
     $menuWin.FindName('ValTokens').Text = $totCompact
@@ -1328,7 +1547,8 @@ function Update-UiFromSnapshot {
             $autoLabel = if ($activeTitle) { "$($labels.autoFollow): $activeTitle" } else { $labels.autoFollow }
             $items = @([PSCustomObject]@{ Id = ''; Label = $autoLabel })
             foreach ($c in @($snap.conversations)) {
-                $items += [PSCustomObject]@{ Id = [string]$c.id; Label = "$($c.title) ($($c.stepCount) $($labels.stepsUnit))" }
+                $cTitle = if ($c.isUntitled -and $script:labels.untitledConv) { [string]$script:labels.untitledConv } else { [string]$c.title }
+                $items += [PSCustomObject]@{ Id = [string]$c.id; Label = "$cTitle ($($c.stepCount) $($script:labels.stepsUnit))" }
             }
             $combo.ItemsSource = $items
             $combo.SelectedValue = $state.manualCascadeId
@@ -1591,7 +1811,7 @@ function Find-OverviewToggleButton {
             $cur = $el.Current
             if ($cur.ControlType -ne [System.Windows.Automation.ControlType]::Button) { continue }
             $name = [string]$cur.Name
-            if (-not $name -or ($name -inotmatch '(Toggle Overview Panel|^Overview(\b|$))')) { continue }
+            if (-not $name -or ($name -inotmatch $uiaI18n.overviewTogglePattern)) { continue }
             $rect = Get-ValidElementRect -El $el
             if ($null -eq $rect) { continue }
             if ($rect.Left -lt ($bounds.Left + $bounds.Width * 0.40)) { continue }
@@ -1681,7 +1901,7 @@ function Find-SidePanelToggleButton {
             $cur = $el.Current
             if ($cur.ControlType -ne [System.Windows.Automation.ControlType]::Button) { continue }
             $name = [string]$cur.Name
-            if (-not $name -or ($name -inotmatch '^Toggle Side Panel(\b|$)')) { continue }
+            if (-not $name -or ($name -inotmatch $uiaI18n.sidePanelTogglePattern)) { continue }
             $rect = Get-ValidElementRect -El $el
             if ($null -eq $rect) { continue }
             if ($rect.Left -lt ($bounds.Left + $bounds.Width * 0.40)) { continue }
@@ -1702,7 +1922,7 @@ function Find-NewTabButton {
             $cur = $el.Current
             if ($cur.ControlType -ne [System.Windows.Automation.ControlType]::Button) { continue }
             $name = ([string]$cur.Name).Trim()
-            if (-not $name -or ($name -inotmatch '^(New Tab|Add Tab|Open New Tab)$')) { continue }
+            if (-not $name -or ($name -inotmatch $uiaI18n.newTabPattern)) { continue }
             $rect = Get-ValidElementRect -El $el
             if ($null -eq $rect) { continue }
             if ($rect.Left -lt ($bounds.Left + $bounds.Width * 0.35)) { continue }
@@ -1748,10 +1968,10 @@ function Find-SidebarSearchBox {
             $name = ([string]$cur.Name).Trim()
             $help = ([string]$cur.HelpText).Trim()
             $combined = "$name $help"
-            if ($combined -imatch 'Search tabs,\s*files and more') {
+            if ($combined -imatch $uiaI18n.remoteSearchBoxPattern) {
                 return @{ Element = $el; Kind = 'remote' }
             }
-            if ($combined -imatch 'Search or enter a URL') {
+            if ($combined -imatch $uiaI18n.localSearchBoxPattern) {
                 return @{ Element = $el; Kind = 'local' }
             }
         } catch { }
@@ -1790,7 +2010,7 @@ function Find-SearchContextMeterResult {
     $scaleX = Get-WindowScaleFromDpi -Hwnd $Hwnd
     $minLeft = $bounds.Left + [Math]::Min(260.0 / $scaleX, $bounds.Width * 0.30)
     $items = Get-UiaInteractiveControls -Hwnd $Hwnd -IncludeSamePidPopups $true
-    $matches = New-Object System.Collections.ArrayList
+    $foundItems = New-Object System.Collections.ArrayList
     foreach ($entry in $items) {
         $el = $entry.Element
         try {
@@ -1799,17 +2019,17 @@ function Find-SearchContextMeterResult {
             if ($ct -eq [System.Windows.Automation.ControlType]::Edit -or $ct -eq [System.Windows.Automation.ControlType]::ComboBox) { continue }
             $name = ([string]$cur.Name).Trim()
             if (-not $name) { continue }
-            if ($name -imatch 'Search Google|Close Context Meter') { continue }
+            if ($name -imatch $uiaI18n.excludeSearchResultPattern) { continue }
             if ($name -inotmatch '^(Context Meter|Context & Token Meter)(\s|$)') { continue }
             $rect = Get-ValidElementRect -El $el
             if ($null -eq $rect) { continue }
             if (-not $entry.IsPopup -and $rect.Left -lt $minLeft) { continue }
             $rank = if ($name -ieq 'Context Meter' -or $name -ieq 'Context & Token Meter') { 0 } else { 1 }
-            [void]$matches.Add([PSCustomObject]@{ Rank = $rank; Top = $rect.Top; Element = $el })
+            [void]$foundItems.Add([PSCustomObject]@{ Rank = $rank; Top = $rect.Top; Element = $el })
         } catch { }
     }
-    if ($matches.Count -gt 0) {
-        return ($matches | Sort-Object -Property Rank, Top | Select-Object -First 1).Element
+    if ($foundItems.Count -gt 0) {
+        return ($foundItems | Sort-Object -Property Rank, Top | Select-Object -First 1).Element
     }
     return $null
 }
@@ -2052,7 +2272,17 @@ function Start-OpenContextMeterSequence {
         if ($seq.step -eq 'pickSearchResult') {
             $res = Find-SearchContextMeterResult -Hwnd $seq.hwnd
             if ($res) {
-                [void](Invoke-UiaElement -El $res -HoverOnly $false)
+                $invoked = $false
+                try {
+                    $pat = $null
+                    if ($res.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pat)) {
+                        $pat.Invoke()
+                        $invoked = $true
+                    }
+                } catch { }
+                if (-not $invoked) {
+                    [void](Click-UiaCenter -El $res)
+                }
                 $state.openTimer = $null
                 return
             }
@@ -2199,22 +2429,26 @@ function Find-LeftNavPluginsItem {
     $bounds = Get-AgWindowBounds -Hwnd $Hwnd
     $scaleX = Get-WindowScaleFromDpi -Hwnd $Hwnd
     $maxLeft = $bounds.Left + [Math]::Min(320.0 / $scaleX, $bounds.Width * 0.45)
+    $minTop = $bounds.Top + (32.0 / $scaleX)
+    $maxTop = $bounds.Top + (420.0 / $scaleX)
     $items = Get-UiaInteractiveControls -Hwnd $Hwnd -IncludeSamePidPopups $false
+    $exactNames = @($uiaI18n.pluginsExactNames)
     $candidates = New-Object System.Collections.ArrayList
     foreach ($entry in $items) {
         $el = $entry.Element
         try {
             $cur = $el.Current
             $name = ([string]$cur.Name).Trim()
-            if ($name -inotmatch '^(Plugins|Customizations|Extensions)$') { continue }
+            if (-not $name -or $name -inotmatch $uiaI18n.pluginsNavPattern) { continue }
             $rect = Get-ValidElementRect -El $el
-            if ($null -eq $rect -or $rect.Left -ge $maxLeft) { continue }
-            $rank = if ($name -ieq 'Plugins') { 0 } else { 1 }
-            [void]$candidates.Add([PSCustomObject]@{ Rank = $rank; Left = $rect.Left; Element = $el })
+            if ($null -eq $rect) { continue }
+            if ($rect.Left -ge $maxLeft -or $rect.Top -lt $minTop -or $rect.Top -gt $maxTop) { continue }
+            $rank = if ($exactNames -icontains $name) { 0 } else { 1 }
+            [void]$candidates.Add([PSCustomObject]@{ Rank = $rank; Top = $rect.Top; Left = $rect.Left; Element = $el })
         } catch { }
     }
     if ($candidates.Count -gt 0) {
-        return ($candidates | Sort-Object -Property Rank, Left | Select-Object -First 1).Element
+        return ($candidates | Sort-Object -Property Rank, Top, Left | Select-Object -First 1).Element
     }
     return $null
 }
@@ -2228,11 +2462,44 @@ function Find-PluginsPageSearchBox {
             $rect = Get-ValidElementRect -El $el
             if ($null -eq $rect) { continue }
             $combined = "$($cur.Name) $($cur.HelpText)"
-            if ($combined -imatch 'Search plugins') {
+            if ($combined -imatch $uiaI18n.pluginsSearchPattern) {
                 return $el
             }
         } catch { }
     }
+    return $null
+}
+
+function Find-InstalledTabElement {
+    param([IntPtr]$Hwnd)
+    if ($Hwnd -eq [IntPtr]::Zero) { return $null }
+    try {
+        $rootEl = [System.Windows.Automation.AutomationElement]::FromHandle($Hwnd)
+        if (-not $rootEl) { return $null }
+        $bounds = Get-AgWindowBounds -Hwnd $Hwnd
+        $scaleX = Get-WindowScaleFromDpi -Hwnd $Hwnd
+        $minLeft = $bounds.Left + [Math]::Min(200.0 / $scaleX, $bounds.Width * 0.25)
+        $maxTop = $bounds.Top + (260.0 / $scaleX)
+        $cond = [System.Windows.Automation.OrCondition]::new([System.Windows.Automation.Condition[]]@(
+            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button),
+            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::TabItem),
+            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Hyperlink),
+            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::RadioButton),
+            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
+        ))
+        $installedNames = @($uiaI18n.installedNames)
+        $found = $rootEl.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
+        foreach ($el in $found) {
+            try {
+                $name = ([string]$el.Current.Name).Trim()
+                if (-not $name -or ($installedNames -inotcontains $name)) { continue }
+                $rect = Get-ValidElementRect -El $el
+                if ($null -eq $rect) { continue }
+                if ($rect.Left -lt $minLeft -or $rect.Top -gt $maxTop) { continue }
+                return $el
+            } catch { }
+        }
+    } catch { }
     return $null
 }
 
@@ -2257,9 +2524,6 @@ function Open-PluginSettingsPage {
         }
         if ($seq.step -eq 'findPlugins') {
             $el = Find-LeftNavPluginsItem -Hwnd $seq.hwnd
-            if (-not $el) {
-                $el = Find-AnyUiaByNames -Hwnd $seq.hwnd -Names @('^(Plugins|Customizations|Extensions)(\b|\s|$)') -PartialMatch
-            }
             if ($el -and (Invoke-UiaElementStable -El $el -Hwnd $seq.hwnd)) {
                 $seq.step = 'clickInstalled'
                 $seq.retries = 0
@@ -2278,7 +2542,7 @@ function Open-PluginSettingsPage {
             return
         }
         if ($seq.step -eq 'clickInstalled') {
-            $inst = Find-AnyUiaByNames -Hwnd $seq.hwnd -Names @('Installed')
+            $inst = Find-InstalledTabElement -Hwnd $seq.hwnd
             if ($inst) {
                 if (Test-UiaElementSelected -El $inst) {
                     $seq.step = 'findPluginCard'
@@ -2303,7 +2567,7 @@ function Open-PluginSettingsPage {
             }
         }
         if ($seq.step -eq 'verifyInstalled') {
-            $inst = Find-AnyUiaByNames -Hwnd $seq.hwnd -Names @('Installed')
+            $inst = Find-InstalledTabElement -Hwnd $seq.hwnd
             if ($inst -and (Test-UiaElementSelected -El $inst)) {
                 $seq.step = 'findPluginCard'
                 $seq.retries = 0
@@ -2319,7 +2583,25 @@ function Open-PluginSettingsPage {
             }
         }
         if ($seq.step -eq 'findPluginCard') {
-            $card = Find-AnyUiaByNames -Hwnd $seq.hwnd -Names @('Context & Token Meter', 'context-meter') -PartialMatch
+            $bounds = Get-AgWindowBounds -Hwnd $seq.hwnd
+            $scaleX = Get-WindowScaleFromDpi -Hwnd $seq.hwnd
+            $minLeft = $bounds.Left + [Math]::Min(200.0 / $scaleX, $bounds.Width * 0.25)
+            $minTop = $bounds.Top + (60.0 / $scaleX)
+            $card = $null
+            $items = Get-UiaInteractiveControls -Hwnd $seq.hwnd -IncludeSamePidPopups $false
+            foreach ($entry in $items) {
+                try {
+                    $el = $entry.Element
+                    $name = ([string]$el.Current.Name).Trim()
+                    if (-not $name -or $name.Length -gt 64) { continue }
+                    if ($name -inotmatch 'Context & Token Meter|context-meter') { continue }
+                    $rect = Get-ValidElementRect -El $el
+                    if ($null -eq $rect) { continue }
+                    if ($rect.Left -lt $minLeft -or $rect.Top -lt $minTop) { continue }
+                    $card = $el
+                    break
+                } catch { }
+            }
             if ($card -and (Invoke-UiaElementStable -El $card -Hwnd $seq.hwnd)) {
                 $state.openTimer = $null
                 return

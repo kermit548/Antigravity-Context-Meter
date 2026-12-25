@@ -22,6 +22,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - 側邊欄偵測宿主 `--background` 亮度並監聽變動同步回報；Windows 懸浮列支援三層優先序 `隨應用` 偵測（前景標題列 3 點唯讀像素中位亮度 → 宿主回報主題 → Windows `AppsUseLightTheme`），並補齊深色 `ComboBox` 動態資源畫刷避免展開發白。
 - **擴充 `14 天` 用量統計區間與 API 模型代號（`sidecars/panel/metrics.mjs`、`sidecars/raw.js`）**：
   - `USAGE_WINDOWS_MS` 新增 `14d` 統計視窗；`raw.js` 補齊 API Key 模型代號（`M461`–`M468`、`M37`）與修正 `M669`（`Gemini Helium (Orchestrator)`）。
+- **全域多語系架構與跟隨應用語言（`i18n/{en,zh-TW,zh-CN}.json`、`sidecars/panel/i18n.mjs`、`main.mjs`、`metrics.mjs`、`index.html`、`app.js`、`overlay.ps1`）**：
+  - 建立三語原創語系檔（`en`、`zh-TW`、`zh-CN`，扁平 `{var}` 佔位符且 key 集合完全一致），術語對齊官方詞條（`i18n/ref/` 列入 `.gitignore` 僅作本機參考，不納入倉庫）。
+  - 新增共用模組 `sidecars/panel/i18n.mjs`，預設讀取 Antigravity `%APPDATA%\Antigravity\app_storage.json["agy.locale"]` 並退回系統語系（`auto` 跟隨應用）；後端新增 `/api/i18n` 與 `uiLocale`／`detectedClientLocale` 持久化，並於快照同步回傳 `effectiveLocale` 與 `overlayLabels`。
+  - `tab4` 新增「顯示語言」切換列（按鈕順序：`English` / `繁體中文` / `简体中文` / `隨應用`，預設選中 `隨應用`）；切換時側邊欄全部文字（含動態拆解、熱力圖星期、速度對比、配額倒數）與 Windows 懸浮列（`Apply-OverlayLabels`）即時同步切換。
+  - `metrics.mjs` 相容補入 `hasModelResponse`、`dayTag` / `isHourly` / `mmdd` / `hhmm`、`tierKey`、`isUntitled`、`isCurrentFallback` 等語系無關欄位。
 - **新增服務條款合規最高準則（`AGENTS.md`）**：明確記錄本專案僅限本機 loopback 唯讀 RPC、零憑證擷取與零執行環境修補之合規檢核標準。
 
 ### Changed
@@ -35,7 +40,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - 撰寫自訂 WPF `ComboBox`／`ComboBoxItem` `ControlTemplate` 修復深色模式白底白字問題。
   - `[目前 Context]` 改名為 `[上下文使用比例]`，移除 `[Context 詳情與歷史]`、`[即時請求明細]` 與懸浮列內額度追蹤下拉選單（移至側邊欄 `tab4`）。
   - 懸浮列新增獨立「上下文視窗組成拆解」資訊卡，並於 `tab4` 懸浮列操作區新增顯示／隱藏開關（預設顯示）。
-- **擴充單元測試與 DryRun 檢驗**：`metrics.test.mjs` 擴充至 `19` 項全數通過；`overlay.ps1 -DryRun` 驗證新增具名元素、移除舊元件與雙主題自訂 `ComboBox` 畫刷無例外。
+- **擴充單元測試與 DryRun 檢驗**：`metrics.test.mjs` 擴充至 `21` 項全數通過（新增三語 key 一致性、語系正規化、`app_storage.json` 偵測優先序、佔位符回退與 `buildOverlayLabels` 測試）；`overlay.ps1 -DryRun` 驗證新增具名元素、移除舊元件、雙主題自訂 `ComboBox` 畫刷、三語 UIA 正則、`Apply-OverlayLabels` 切換與 `$matches =` 防回歸斷言無例外。
+
+### Fixed
+
+- **修復懸浮列對話下拉選單關閉態顯示 `@{Id=; Label=...}` 亂碼（`sidecars/panel/overlay.ps1`）**：將 `DisplayMemberPath="Label"` 改為明確 `<ComboBox.ItemTemplate>`，並把自訂 `ControlTemplate` 內 `ContentSite.ContentTemplate` 改綁 `{TemplateBinding ItemTemplate}`。
+- **修復 `開啟該外掛頁面` 跑偏與 Antigravity v2.43.1 多語介面 UIA 適配（`sidecars/panel/overlay.ps1`）**：建立純 `\uXXXX` 跳脫之 `$uiaI18n` 三語比對表（含官方譯名 `切換側面板`、`显示/隐藏侧边栏`、`显示/隐藏概览面板`、`新分頁`、`新标签页`）；`$UiaInteractiveCondition` 納入 `ControlType::Hyperlink` 以命中左側導覽列 `外掛程式`；移除 `findPlugins` 無界退回搜尋，並新增區域限縮之 `Find-InstalledTabElement` 與主內容區 `findPluginCard`。
+- **修復 `在側邊欄開啟資訊面板` 搜尋已輸入卻誤降級開 Edge（`sidecars/panel/overlay.ps1`）**：將 `Find-SearchContextMeterResult` 內撞名 PowerShell 自動變數的 `$matches` 改名為 `$foundItems`（防止 `-imatch` / `-inotmatch` 覆寫為 `Hashtable`）；`pickSearchResult` 改為優先 `InvokePattern.Invoke()`、不支援時直接 `Click-UiaCenter`（避免僅選取高亮而未開啟分頁）；`excludeSearchResultPattern` 補齊實測字串 `透過 Google 搜尋` / `通过 Google 搜索`。
 
 ## [0.4.2] - 2026-12-20
 

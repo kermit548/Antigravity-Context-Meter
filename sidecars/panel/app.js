@@ -30,6 +30,7 @@ let activeTab = 'tab1';
 let selectedConversationId = window.sidecar?.conversationId || '';
 let selectedUsageWindow = '24h';
 let selectedHeatmapMetric = 'tokens';
+let lastSnapshot = null;
 let lastUsageData = null;
 let selectedSpeedWindow = '7d';
 let selectedSpeedBucket = 'all';
@@ -37,12 +38,21 @@ let selectedSpeedView = 'byDate';
 let selectedSpeedModelId = '';
 let selectedSpeedFamily = '';
 let lastSpeedData = null;
+let lastOverlayState = null;
 
 let uiThemePref = { overlay: 'auto', panel: 'auto' };
 let overlayOptionsPref = { showContextBreakdown: true };
 let detectedHostTheme = '';
 let lastReportedHostTheme = '';
 let expandedBreakdownKeys = new Set();
+
+let uiLocalePref = 'auto';
+let detectedAppLocale = { locale: 'en', source: 'system', raw: '' };
+let currentEffectiveLocale = 'en';
+let i18nMessages = {};
+let i18nFallbackMessages = {};
+let lastReportedClientLocale = '';
+let i18nLoadInFlight = null;
 
 let pollTimer = null;
 let usagePollTimer = null;
@@ -93,6 +103,86 @@ async function apiFetch(path, options = {}) {
 
 const el = (id) => document.getElementById(id);
 
+function t(key, vars = {}) {
+  const raw =
+    (Object.prototype.hasOwnProperty.call(i18nMessages, key) ? i18nMessages[key] : undefined) ??
+    (Object.prototype.hasOwnProperty.call(i18nFallbackMessages, key) ? i18nFallbackMessages[key] : undefined) ??
+    key;
+  return String(raw).replace(/\{(\w+)\}/g, (match, name) =>
+    Object.prototype.hasOwnProperty.call(vars, name) && vars[name] !== undefined && vars[name] !== null
+      ? String(vars[name])
+      : match
+  );
+}
+
+function getLocaleDisplayName(code) {
+  if (code === 'zh-TW') return t('settings.langZhTw');
+  if (code === 'zh-CN') return t('settings.langZhCn');
+  return t('settings.langEn');
+}
+
+function applyStaticTranslations() {
+  document.documentElement.lang = t('meta.htmlLang') || 'en';
+  for (const node of document.querySelectorAll('[data-i18n]')) {
+    const key = node.getAttribute('data-i18n');
+    if (key) node.textContent = t(key);
+  }
+  for (const node of document.querySelectorAll('[data-i18n-title]')) {
+    const key = node.getAttribute('data-i18n-title');
+    if (key) node.setAttribute('title', t(key));
+  }
+  for (const node of document.querySelectorAll('[data-i18n-aria]')) {
+    const key = node.getAttribute('data-i18n-aria');
+    if (key) node.setAttribute('aria-label', t(key));
+  }
+  updateSettingsUi();
+  applyOverlayButtonState(lastOverlayState);
+}
+
+function rerenderAllViews() {
+  applyStaticTranslations();
+  if (lastSnapshot) renderSnapshot(lastSnapshot);
+  if (lastUsageData) renderUsageDistribution(lastUsageData);
+  if (lastSpeedData) renderSpeedAnalysis(lastSpeedData);
+}
+
+async function loadI18nCatalog(locale = '') {
+  if (i18nLoadInFlight && !locale) return i18nLoadInFlight;
+  const clientLocale = String(navigator.language || '').trim();
+  const promise = (async () => {
+    try {
+      const res = await apiFetch('/api/i18n', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ locale, clientLocale }),
+      });
+      const data = await res.json();
+      if (!res.ok || data?.error) return false;
+      i18nMessages = data.messages || {};
+      i18nFallbackMessages = data.fallbackMessages || {};
+      currentEffectiveLocale = String(data.locale || 'en');
+      if (data.uiLocale) uiLocalePref = String(data.uiLocale);
+      if (data.detectedAppLocale) detectedAppLocale = data.detectedAppLocale;
+      rerenderAllViews();
+      if (clientLocale && clientLocale !== lastReportedClientLocale) {
+        lastReportedClientLocale = clientLocale;
+        void apiFetch('/api/ui-settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'set', detectedClientLocale: clientLocale }),
+        }).catch(() => {});
+      }
+      return true;
+    } catch {
+      return false;
+    } finally {
+      if (i18nLoadInFlight === promise) i18nLoadInFlight = null;
+    }
+  })();
+  if (!locale) i18nLoadInFlight = promise;
+  return promise;
+}
+
 function fmtInt(n) {
   return Number.isFinite(Number(n)) ? Math.round(Number(n)).toLocaleString('en-US') : '0';
 }
@@ -120,17 +210,17 @@ function fmtTps(val) {
 }
 
 function fmtCountdown(resetIso) {
-  if (!resetIso) return '無重置時間';
+  if (!resetIso) return t('quota.noReset');
   const diffMs = Date.parse(resetIso) - Date.now();
-  if (!Number.isFinite(diffMs)) return '無重置時間';
-  if (diffMs <= 0) return '即將重置';
+  if (!Number.isFinite(diffMs)) return t('quota.noReset');
+  if (diffMs <= 0) return t('quota.resetSoon');
   const totalMin = Math.floor(diffMs / 60_000);
   const days = Math.floor(totalMin / 1440);
   const hours = Math.floor((totalMin % 1440) / 60);
   const mins = totalMin % 60;
-  if (days > 0) return `${days} 天 ${hours} 小時後重置`;
-  if (hours > 0) return `${hours} 小時 ${mins} 分後重置`;
-  return `${mins} 分後重置`;
+  if (days > 0) return t('quota.resetDaysHours', { days, hours });
+  if (hours > 0) return t('quota.resetHoursMins', { hours, mins });
+  return t('quota.resetMins', { mins });
 }
 
 function quotaColorClass(pct) {
@@ -196,14 +286,29 @@ async function reportDetectedHostTheme(theme) {
 function updateSettingsUi() {
   const note = el('detectedThemeNote');
   if (note) {
-    const label = detectedHostTheme === 'light' ? '淺色' : detectedHostTheme === 'dark' ? '深色' : '尚未偵測';
-    note.textContent = `目前偵測宿主主題：${label}`;
+    const label = detectedHostTheme === 'light'
+      ? t('settings.themeLight')
+      : detectedHostTheme === 'dark'
+        ? t('settings.themeDark')
+        : t('settings.themeNotDetected');
+    note.textContent = t('settings.detectedTheme', { theme: label });
+  }
+  const locNote = el('detectedLocaleNote');
+  if (locNote) {
+    const srcLabel = detectedAppLocale?.source === 'app_storage'
+      ? t('settings.detectedLocaleApp')
+      : t('settings.detectedLocaleSystem');
+    const locName = getLocaleDisplayName(detectedAppLocale?.locale || currentEffectiveLocale);
+    locNote.textContent = t('settings.detectedLocale', { locale: locName, source: srcLabel });
   }
   for (const btn of document.querySelectorAll('#overlayThemeGroup .seg-btn')) {
     btn.classList.toggle('active', btn.dataset.mode === (uiThemePref.overlay || 'auto'));
   }
   for (const btn of document.querySelectorAll('#panelThemeGroup .seg-btn')) {
     btn.classList.toggle('active', btn.dataset.mode === (uiThemePref.panel || 'auto'));
+  }
+  for (const btn of document.querySelectorAll('#uiLocaleGroup .seg-btn')) {
+    btn.classList.toggle('active', btn.dataset.locale === (uiLocalePref || 'auto'));
   }
   const showBd = overlayOptionsPref.showContextBreakdown !== false;
   for (const btn of document.querySelectorAll('#overlayBreakdownGroup .seg-btn')) {
@@ -228,6 +333,15 @@ function syncUiThemeState(data) {
   if (data?.detectedAppTheme === 'light' || data?.detectedAppTheme === 'dark') {
     lastReportedHostTheme = data.detectedAppTheme;
   }
+  if (data?.uiLocale && ['auto', 'en', 'zh-TW', 'zh-CN'].includes(data.uiLocale)) {
+    uiLocalePref = data.uiLocale;
+  }
+  if (data?.detectedAppLocale && typeof data.detectedAppLocale === 'object') {
+    detectedAppLocale = data.detectedAppLocale;
+  }
+  if (data?.effectiveLocale && data.effectiveLocale !== currentEffectiveLocale) {
+    void loadI18nCatalog(data.effectiveLocale);
+  }
   applyPanelTheme();
 }
 
@@ -243,7 +357,7 @@ async function saveOverlayOptions(patch) {
     syncUiThemeState(data);
   } catch (err) {
     const banner = el('errorBanner');
-    banner.textContent = `儲存懸浮列設定失敗：${err?.message || err}`;
+    banner.textContent = t('errors.saveOverlayFailed', { err: err?.message || err });
     banner.classList.remove('hidden');
   }
 }
@@ -260,7 +374,30 @@ async function saveUiTheme(patch) {
     syncUiThemeState(data);
   } catch (err) {
     const banner = el('errorBanner');
-    banner.textContent = `儲存主題設定失敗：${err?.message || err}`;
+    banner.textContent = t('errors.saveThemeFailed', { err: err?.message || err });
+    banner.classList.remove('hidden');
+  }
+}
+
+async function saveUiLocale(localePref) {
+  try {
+    const res = await apiFetch('/api/ui-settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'set',
+        uiLocale: localePref,
+        detectedClientLocale: String(navigator.language || '').trim(),
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok || data?.error) throw new Error(data?.error || `HTTP ${res.status}`);
+    uiLocalePref = data.uiLocale || localePref;
+    if (data.detectedAppLocale) detectedAppLocale = data.detectedAppLocale;
+    await loadI18nCatalog(data.effectiveLocale || '');
+  } catch (err) {
+    const banner = el('errorBanner');
+    banner.textContent = t('errors.saveLocaleFailed', { err: err?.message || err });
     banner.classList.remove('hidden');
   }
 }
@@ -280,6 +417,12 @@ async function fetchUiSettings() {
   }
 }
 
+function getConversationTitle(conv) {
+  if (conv?.isUntitled) return t('conv.untitled');
+  if (conv?.isCurrentFallback) return t('conv.current');
+  return conv?.title || t('conv.untitled');
+}
+
 function renderConversations(conversations, activeId) {
   const select = el('convSelect');
   const prev = select.value;
@@ -288,7 +431,7 @@ function renderConversations(conversations, activeId) {
   if (!conversations.length) {
     const opt = document.createElement('option');
     opt.value = '';
-    opt.textContent = '（尚無對話紀錄）';
+    opt.textContent = t('conv.empty');
     select.appendChild(opt);
     return;
   }
@@ -296,7 +439,7 @@ function renderConversations(conversations, activeId) {
   for (const conv of conversations) {
     const opt = document.createElement('option');
     opt.value = conv.id;
-    opt.textContent = `${conv.title} (${conv.stepCount} 步)`;
+    opt.textContent = t('conv.option', { title: getConversationTitle(conv), steps: conv.stepCount });
     select.appendChild(opt);
   }
 
@@ -304,6 +447,13 @@ function renderConversations(conversations, activeId) {
   if (target && conversations.some((c) => c.id === target)) {
     select.value = target;
   }
+}
+
+function getBreakdownLabel(item) {
+  if (!item?.key) return item?.label || '';
+  const key = `ctx.cat.${item.key}`;
+  const translated = t(key);
+  return translated === key ? (item.label || item.key) : translated;
 }
 
 function renderContextBreakdown(breakdown) {
@@ -314,14 +464,18 @@ function renderContextBreakdown(breakdown) {
   const footEl = el('ctxBreakdownFoot');
 
   const categories = Array.isArray(breakdown?.categories) ? breakdown.categories : [];
-  const total = Number(breakdown?.totalTokens) || 0;
   const baseTokens = Number(breakdown?.baseTokens) || 0;
   const basePct = Number(breakdown?.basePct) || 0;
   const dynamicTokens = Number(breakdown?.dynamicTokens) || 0;
   const dynamicPct = Number(breakdown?.dynamicPct) || 0;
 
-  summaryMeta.textContent = `底座 ${basePct}% · 動態 ${dynamicPct}%`;
-  headEl.textContent = `常駐底座 ${fmtCompactTokens(baseTokens)} (${basePct}%) ｜ 動態增長 ${fmtCompactTokens(dynamicTokens)} (${dynamicPct}%)`;
+  summaryMeta.textContent = t('ctx.breakdownSummaryMeta', { basePct, dynPct: dynamicPct });
+  headEl.textContent = t('ctx.breakdownHead', {
+    baseTokens: fmtCompactTokens(baseTokens),
+    basePct,
+    dynTokens: fmtCompactTokens(dynamicTokens),
+    dynPct: dynamicPct,
+  });
 
   barEl.textContent = '';
   for (const cat of categories) {
@@ -331,14 +485,14 @@ function renderContextBreakdown(breakdown) {
     seg.className = 'ctx-bd-seg';
     seg.style.width = `${Math.max(0.6, pct)}%`;
     seg.style.background = BREAKDOWN_COLOR_VAR[cat.key] || 'var(--cm-primary)';
-    seg.title = `${cat.label}：${fmtInt(cat.tokens)} (${pct}%)`;
+    seg.title = `${getBreakdownLabel(cat)}: ${fmtInt(cat.tokens)} (${pct}%)`;
     barEl.appendChild(seg);
   }
 
   groupsEl.textContent = '';
   const groupDefs = [
-    { key: 'base', title: '常駐底座（4 類）', tokens: baseTokens, pct: basePct },
-    { key: 'dynamic', title: '動態增長（6 類）', tokens: dynamicTokens, pct: dynamicPct },
+    { key: 'base', title: t('ctx.groupBaseTitle'), tokens: baseTokens, pct: basePct },
+    { key: 'dynamic', title: t('ctx.groupDynamicTitle'), tokens: dynamicTokens, pct: dynamicPct },
   ];
 
   for (const gd of groupDefs) {
@@ -378,23 +532,23 @@ function renderContextBreakdown(breakdown) {
       nameWrap.appendChild(dot);
 
       const labelSpan = document.createElement('span');
-      labelSpan.textContent = cat.label;
+      labelSpan.textContent = getBreakdownLabel(cat);
       nameWrap.appendChild(labelSpan);
 
       if (cat.residualTokens > 0) {
         const tag = document.createElement('span');
         tag.className = 'ctx-bd-tag';
-        tag.textContent = '含未展開系統開銷（估算）';
+        tag.textContent = t('ctx.tagResidual');
         nameWrap.appendChild(tag);
       } else if (cat.unavailable) {
         const tag = document.createElement('span');
         tag.className = 'ctx-bd-tag';
-        tag.textContent = '併入底座估算';
+        tag.textContent = t('ctx.tagMergedBase');
         nameWrap.appendChild(tag);
       } else if (cat.estimated) {
         const tag = document.createElement('span');
         tag.className = 'ctx-bd-tag';
-        tag.textContent = '估算';
+        tag.textContent = t('ctx.tagEstimated');
         nameWrap.appendChild(tag);
       }
 
@@ -420,7 +574,7 @@ function renderContextBreakdown(breakdown) {
           cRow.className = 'ctx-bd-row';
           const cName = document.createElement('span');
           cName.className = 'ctx-bd-name';
-          cName.textContent = ch.label;
+          cName.textContent = getBreakdownLabel(ch);
           const cVal = document.createElement('span');
           cVal.className = 'ctx-bd-val';
           const cTok = document.createElement('span');
@@ -452,13 +606,11 @@ function renderContextBreakdown(breakdown) {
   }
 
   const calNote = breakdown?.scaledDown
-    ? '・已依實測總量等比校準'
+    ? t('ctx.footScaled')
     : breakdown?.residualTokens > 0
-      ? `・未展開差額 ${fmtCompactTokens(breakdown.residualTokens)} 已歸入底座`
-      : total > 0
-        ? ''
-        : '';
-  footEl.textContent = `細項為本機文字長度估算並對齊總量校準${calNote}・僅走 127.0.0.1 本機 RPC`;
+      ? t('ctx.footResidual', { tokens: fmtCompactTokens(breakdown.residualTokens) })
+      : '';
+  footEl.textContent = t('ctx.foot', { calNote });
 }
 
 function renderStepsTable(steps) {
@@ -470,7 +622,7 @@ function renderStepsTable(steps) {
     const td = document.createElement('td');
     td.colSpan = 7;
     td.style.textAlign = 'center';
-    td.textContent = '目前對話尚無模型回覆步驟';
+    td.textContent = t('speedKpi.stepsEmpty');
     tr.appendChild(td);
     tbody.appendChild(tr);
     return;
@@ -507,13 +659,13 @@ async function setTrackedQuota(bucketId) {
     await fetchSnapshot(false);
   } catch (err) {
     const banner = el('errorBanner');
-    banner.textContent = `切換追蹤配額失敗：${err?.message || err}`;
+    banner.textContent = t('errors.switchQuotaFailed', { err: err?.message || err });
     banner.classList.remove('hidden');
   }
 }
 
 function renderQuota(quota, quotaAgeSec, quotaCached) {
-  el('quotaPlanText').textContent = quota?.planName || '官方訂閱';
+  el('quotaPlanText').textContent = quota?.planName || t('quota.defaultPlan');
   const container = el('quotaGroups');
   container.textContent = '';
 
@@ -523,7 +675,7 @@ function renderQuota(quota, quotaAgeSec, quotaCached) {
   if (!groups.length) {
     const empty = document.createElement('div');
     empty.className = 'muted';
-    empty.textContent = '暫無配額群組資料';
+    empty.textContent = t('quota.empty');
     container.appendChild(empty);
   } else {
     for (const g of groups) {
@@ -532,7 +684,7 @@ function renderQuota(quota, quotaAgeSec, quotaCached) {
 
       const titleDiv = document.createElement('div');
       titleDiv.className = 'quota-group-title';
-      titleDiv.textContent = g.displayName || '配額群組';
+      titleDiv.textContent = g.displayName || t('quota.defaultGroup');
       groupDiv.appendChild(titleDiv);
 
       for (const b of g.buckets || []) {
@@ -543,7 +695,11 @@ function renderQuota(quota, quotaAgeSec, quotaCached) {
         rowDiv.className = 'quota-row';
 
         const leftSpan = document.createElement('span');
-        leftSpan.textContent = b.window === '5h' ? '5 小時額度' : b.window === 'weekly' ? '每週額度' : b.displayName;
+        leftSpan.textContent = b.window === '5h'
+          ? t('quota.window5h')
+          : b.window === 'weekly'
+            ? t('quota.windowWeekly')
+            : b.displayName;
 
         const rightWrap = document.createElement('span');
         rightWrap.className = 'quota-row-right';
@@ -556,8 +712,8 @@ function renderQuota(quota, quotaAgeSec, quotaCached) {
         const pinBtn = document.createElement('button');
         pinBtn.type = 'button';
         pinBtn.className = isPinned ? 'quota-pin-btn active' : 'quota-pin-btn';
-        pinBtn.textContent = isPinned ? '追蹤中' : '追蹤';
-        pinBtn.title = isPinned ? '點擊取消鎖定，恢復自動追蹤最低配額' : '點擊鎖定懸浮列與頂部膠囊追蹤此配額';
+        pinBtn.textContent = isPinned ? t('quota.pinActive') : t('quota.pin');
+        pinBtn.title = isPinned ? t('quota.pinActiveTitle') : t('quota.pinTitle');
         pinBtn.addEventListener('click', () => {
           void setTrackedQuota(isPinned ? '' : b.bucketId);
         });
@@ -584,12 +740,17 @@ function renderQuota(quota, quotaAgeSec, quotaCached) {
     }
   }
 
-  const cacheNote = quotaCached ? `快取 ${quotaAgeSec} 秒前` : '剛剛更新';
+  const cacheNote = quotaCached ? t('quota.cacheAge', { sec: quotaAgeSec }) : t('quota.justUpdated');
+  const trackWinLabel = tracked?.window === '5h'
+    ? t('quota.window5hShort')
+    : tracked?.window === 'weekly'
+      ? t('quota.windowWeeklyShort')
+      : tracked?.displayName;
   const trackNote =
     tracked && !tracked.isAuto
-      ? `追蹤：${tracked.groupName ? `${tracked.groupName} · ` : ''}${tracked.window === '5h' ? '5 小時' : tracked.window === 'weekly' ? '每週' : tracked.displayName}`
-      : '自動追蹤最低';
-  el('quotaMetaFoot').textContent = `${trackNote}・${cacheNote}・快取 60 秒・僅走 127.0.0.1 本機 RPC`;
+      ? t('quota.trackPrefix', { label: `${tracked.groupName ? `${tracked.groupName} · ` : ''}${trackWinLabel}` })
+      : t('quota.autoTrack');
+  el('quotaMetaFoot').textContent = t('quota.foot', { trackNote, cacheNote });
 }
 
 function renderSettingsQuotaSelect(quota) {
@@ -603,11 +764,11 @@ function renderSettingsQuotaSelect(quota) {
       : '';
   const autoOpt = document.createElement('option');
   autoOpt.value = '';
-  autoOpt.textContent = `自動追蹤最低${autoPct}`;
+  autoOpt.textContent = t('settings.quotaAutoOption', { pct: autoPct });
   sel.appendChild(autoOpt);
 
   for (const g of quota?.groups || []) {
-    const gName = g.displayName || '配額群組';
+    const gName = g.displayName || t('quota.defaultGroup');
     for (const b of g.buckets || []) {
       if (!b.bucketId) continue;
       const winLabel = b.window === 'weekly' ? '7d' : b.window === '5h' ? '5h' : b.displayName || '';
@@ -623,6 +784,7 @@ function renderSettingsQuotaSelect(quota) {
 }
 
 function renderSnapshot(snap) {
+  lastSnapshot = snap;
   el('errorBanner').classList.add('hidden');
   syncUiThemeState(snap);
 
@@ -643,19 +805,19 @@ function renderSnapshot(snap) {
 
   const statusText =
     latest.statusLevel === 'danger'
-      ? '建議重開 / 壓縮 (≥140k)'
+      ? t('ctx.statusDanger')
       : latest.statusLevel === 'warn'
-        ? '警戒區 (80k–140k)'
-        : '安全值 (<80k)';
+        ? t('ctx.statusWarn')
+        : t('ctx.statusSafe');
   const pill = el('ctxStatusPill');
   pill.textContent = statusText;
   pill.className = `status-pill ${latest.statusLevel || 'safe'}`;
 
   el('ctxUsedText').textContent = fmtInt(latest.contextTokens);
   const compactNote = latest.compactLimit
-    ? `/ ${fmtInt(latest.compactLimit)} 壓縮門檻`
-    : `/ ${fmtInt(latest.budgetTokens)}`;
-  const maxNote = latest.maxTokens ? `（上限 ${fmtInt(latest.maxTokens)}）` : '';
+    ? t('ctx.budgetCompact', { limit: fmtInt(latest.compactLimit) })
+    : t('ctx.budgetPlain', { limit: fmtInt(latest.budgetTokens) });
+  const maxNote = latest.maxTokens ? t('ctx.maxLimitSuffix', { max: fmtInt(latest.maxTokens) }) : '';
   el('ctxBudgetText').textContent = `${compactNote}${maxNote}`;
 
   const ctxFill = el('ctxProgressFill');
@@ -674,7 +836,7 @@ function renderSnapshot(snap) {
 
   renderContextBreakdown(snap.telemetry?.contextBreakdown);
 
-  el('sessionStepCount').textContent = `${totals.stepCount || 0} 輪回應`;
+  el('sessionStepCount').textContent = t('speedKpi.rounds', { count: totals.stepCount || 0 });
   el('kpiLatestTps').textContent = latest.tps !== null ? `${latest.tps} tok/s` : '--';
   el('kpiLatestTtft').textContent = latest.ttftSec !== null ? `${latest.ttftSec} s` : '--';
   el('kpiAvgTps').textContent = totals.avgTps !== null ? `${totals.avgTps} tok/s` : '--';
@@ -711,7 +873,7 @@ async function fetchSnapshot(forceQuota = false) {
     renderSnapshot(data);
   } catch (err) {
     const banner = el('errorBanner');
-    banner.textContent = `讀取失敗：${err?.message || err}`;
+    banner.textContent = t('errors.loadFailed', { err: err?.message || err });
     banner.classList.remove('hidden');
   } finally {
     inFlight = false;
@@ -731,13 +893,15 @@ function renderUsageDistribution(data) {
     data?.estimatedCostUsd !== null && data?.estimatedCostUsd !== undefined
       ? fmtUsd(data.estimatedCostUsd)
       : null;
-  badgeEl.textContent = totalUsdStr ? `總計 ${totalText} · ${totalUsdStr} USD` : `總計 ${totalText}`;
+  badgeEl.textContent = totalUsdStr
+    ? t('usage.totalWithUsd', { total: totalText, usd: totalUsdStr })
+    : t('usage.totalPlain', { total: totalText });
 
   const models = Array.isArray(data?.models) ? data.models : [];
   if (!models.length) {
     const empty = document.createElement('div');
     empty.className = 'muted';
-    empty.textContent = '此統計期間尚無模型用量紀錄';
+    empty.textContent = t('usage.empty');
     listEl.appendChild(empty);
   } else {
     models.forEach((m, idx) => {
@@ -757,7 +921,7 @@ function renderUsageDistribution(data) {
 
       const nameText = document.createElement('span');
       nameText.className = 'dist-name-text';
-      nameText.textContent = m.modelLabel || m.modelId || 'Unknown';
+      nameText.textContent = m.modelLabel || m.modelId || t('common.unknown');
 
       nameWrap.appendChild(dot);
       nameWrap.appendChild(nameText);
@@ -818,10 +982,10 @@ function renderUsageDistribution(data) {
       sub.className = 'dist-sub';
 
       for (const text of [
-        `呼叫 ${fmtInt(m.calls)} 次`,
-        `未快取輸入 ${fmtCompactTokens(m.inputTokens)}`,
-        `快取 ${fmtCompactTokens(m.cacheReadTokens)}`,
-        `輸出 ${fmtCompactTokens(m.outputTokens)}`,
+        t('usage.calls', { count: fmtInt(m.calls) }),
+        t('usage.uncachedInput', { tokens: fmtCompactTokens(m.inputTokens) }),
+        t('usage.cache', { tokens: fmtCompactTokens(m.cacheReadTokens) }),
+        t('usage.output', { tokens: fmtCompactTokens(m.outputTokens) }),
       ]) {
         const span = document.createElement('span');
         span.textContent = text;
@@ -835,11 +999,17 @@ function renderUsageDistribution(data) {
     });
   }
 
-  const usdNote = totalUsdStr ? `・相當於 ${totalUsdStr} USD` : '';
-  const callsText = fmtInt(data?.totalCalls || 0);
-  const convsText = fmtInt(data?.conversationCount || 0);
-  const skipNote = data?.skippedConversations > 0 ? `・略過 ${data.skippedConversations} 筆異常對話` : '';
-  footEl.textContent = `合計 ${totalText}${usdNote}・${callsText} 次呼叫・${convsText} 個對話${skipNote}・本機留存統計`;
+  const usdNote = totalUsdStr ? t('usage.footUsd', { usd: totalUsdStr }) : '';
+  const skipNote = data?.skippedConversations > 0
+    ? t('usage.footSkipped', { count: data.skippedConversations })
+    : '';
+  footEl.textContent =
+    t('usage.footTotal', { total: totalText }) +
+    usdNote +
+    t('usage.footCalls', { calls: fmtInt(data?.totalCalls || 0) }) +
+    t('usage.footConvs', { convs: fmtInt(data?.conversationCount || 0) }) +
+    skipNote +
+    t('usage.footLocal');
 
   renderUsageHeatmap(data);
 }
@@ -855,12 +1025,14 @@ function getHeatmapLevel(val, minVal, maxVal) {
 }
 
 function formatHeatmapValue(metric, cell) {
-  if (!cell || cell.calls <= 0) return '無呼叫紀錄';
-  if (metric === 'calls') return `${fmtInt(cell.calls)} 次呼叫`;
+  if (!cell || cell.calls <= 0) return t('heatmap.noCalls');
+  if (metric === 'calls') return t('heatmap.callsCount', { count: fmtInt(cell.calls) });
   if (metric === 'ttftSec') {
-    return cell.medianTtftSec !== null ? `中位 TTFT ${Number(cell.medianTtftSec).toFixed(2)}s` : '無 TTFT 紀錄';
+    return cell.medianTtftSec !== null
+      ? t('heatmap.medianTtft', { val: Number(cell.medianTtftSec).toFixed(2) })
+      : t('heatmap.noTtft');
   }
-  return `${fmtCompactTokens(cell.tokens)} tokens`;
+  return t('heatmap.tokensVal', { tokens: fmtCompactTokens(cell.tokens) });
 }
 
 function renderUsageHeatmap(data) {
@@ -871,7 +1043,7 @@ function renderUsageHeatmap(data) {
   if (!data?.hasEnoughPeriod || !data?.heatmap?.matrix) {
     const empty = document.createElement('div');
     empty.className = 'heatmap-empty';
-    empty.textContent = '資料過少，無法顯示';
+    empty.textContent = t('heatmap.empty');
     container.appendChild(empty);
     return;
   }
@@ -884,17 +1056,17 @@ function renderUsageHeatmap(data) {
   head.className = 'heatmap-head';
   const subtitle = document.createElement('span');
   subtitle.className = 'heatmap-subtitle';
-  subtitle.textContent = '每週時段熱力圖';
+  subtitle.textContent = t('heatmap.subtitle');
   const readout = document.createElement('span');
   readout.className = 'heatmap-readout';
-  readout.textContent = '滑過格子檢視明細';
+  readout.textContent = t('heatmap.hoverHint');
   head.appendChild(subtitle);
   head.appendChild(readout);
   container.appendChild(head);
 
   const wrap = document.createElement('div');
   wrap.className = 'heatmap-wrap';
-  const dayLabels = hm.dayLabels || ['週日', '週一', '週二', '週三', '週四', '週五', '週六'];
+  const dayLabels = Array.from({ length: 7 }, (_, i) => t(`heatmap.day.${i}`));
   const slotLabels = hm.slotLabels || [];
 
   for (let d = 0; d < 7; d++) {
@@ -913,7 +1085,11 @@ function renderUsageHeatmap(data) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `heatmap-cell lv${lv}`;
-      const labelText = `${dayLabels[d]} ${slotLabels[s] || ''} · ${formatHeatmapValue(metric, cell)}`;
+      const labelText = t('heatmap.cellLabel', {
+        day: dayLabels[d],
+        slot: slotLabels[s] || '',
+        val: formatHeatmapValue(metric, cell),
+      });
       btn.title = labelText;
       btn.setAttribute('aria-label', labelText);
       const showReadout = () => {
@@ -932,9 +1108,9 @@ function renderUsageHeatmap(data) {
   const ticks = document.createElement('div');
   ticks.className = 'heatmap-ticks';
   for (let h = 0; h <= 24; h += 2) {
-    const t = document.createElement('span');
-    t.textContent = String(h);
-    ticks.appendChild(t);
+    const tick = document.createElement('span');
+    tick.textContent = String(h);
+    ticks.appendChild(tick);
   }
   axisX.appendChild(ticks);
   wrap.appendChild(axisX);
@@ -943,9 +1119,9 @@ function renderUsageHeatmap(data) {
   const legend = document.createElement('div');
   legend.className = 'heatmap-legend';
   const desc = document.createElement('span');
-  if (metric === 'calls') desc.textContent = '顏色越深代表呼叫次數越多（灰格 = 無呼叫）';
-  else if (metric === 'ttftSec') desc.textContent = '顏色越深代表首字延遲越長（灰格 = 無呼叫）';
-  else desc.textContent = '顏色越深代表 Token 用量越高（灰格 = 無呼叫）';
+  if (metric === 'calls') desc.textContent = t('heatmap.descCalls');
+  else if (metric === 'ttftSec') desc.textContent = t('heatmap.descTtft');
+  else desc.textContent = t('heatmap.descTokens');
 
   const scale = document.createElement('span');
   scale.className = 'heatmap-scale';
@@ -953,13 +1129,13 @@ function renderUsageHeatmap(data) {
     metric === 'ttftSec'
       ? (range.min !== null ? `${Number(range.min).toFixed(1)}s` : '--')
       : metric === 'calls'
-        ? `${fmtInt(range.min || 0)}次`
+        ? t('heatmap.callsUnit', { count: fmtInt(range.min || 0) })
         : fmtCompactTokens(range.min || 0);
   const maxText =
     metric === 'ttftSec'
       ? (range.max !== null ? `${Number(range.max).toFixed(1)}s+` : '--')
       : metric === 'calls'
-        ? `${fmtInt(range.max || 0)}次`
+        ? t('heatmap.callsUnit', { count: fmtInt(range.max || 0) })
         : fmtCompactTokens(range.max || 0);
 
   const minSpan = document.createElement('span');
@@ -1000,7 +1176,7 @@ async function fetchUsageDistribution(force = false) {
     listEl.textContent = '';
     const errDiv = document.createElement('div');
     errDiv.className = 'muted';
-    errDiv.textContent = `用量分佈讀取失敗：${err?.message || err}`;
+    errDiv.textContent = t('usage.loadError', { err: err?.message || err });
     listEl.appendChild(errDiv);
   }
 }
@@ -1037,9 +1213,26 @@ function createSpeedMetricCell(label, value, highlight = false) {
   return cell;
 }
 
+function formatSpeedDateLabel(row) {
+  if (!row || !row.mmdd) return row?.label || '';
+  if (row.isHourly) {
+    return row.dayTag === 'today'
+      ? t('speed.todayHourly', { hhmm: row.hhmm })
+      : `${row.mmdd} ${row.hhmm}`;
+  }
+  if (row.dayTag === 'today') return t('speed.todaySuffix', { mmdd: row.mmdd });
+  if (row.dayTag === 'yesterday') return t('speed.yesterdaySuffix', { mmdd: row.mmdd });
+  return row.mmdd;
+}
+
+function formatTierLabel(tierObj) {
+  if (tierObj?.tierKey === 'unknown') return t('speed.tierUnknown');
+  return tierObj?.tierKey || tierObj?.tier || t('speed.tierUnknown');
+}
+
 function renderSpeedAnalysis(data) {
   lastSpeedData = data;
-  el('speedSampleBadge').textContent = `${fmtInt(data?.totalSamples || 0)} 筆樣本`;
+  el('speedSampleBadge').textContent = t('speed.samplesBadge', { count: fmtInt(data?.totalSamples || 0) });
 
   const filterBar = el('speedFilterBar');
   const filterLabel = el('speedFilterLabel');
@@ -1050,7 +1243,7 @@ function renderSpeedAnalysis(data) {
 
   if (selectedSpeedView === 'byDate') {
     filterBar.classList.remove('hidden');
-    filterLabel.textContent = '模型篩選';
+    filterLabel.textContent = t('speed.filterModel');
     const models = data?.byDate?.availableModels || [];
     const selectedId = data?.byDate?.selectedModelId || '';
     selectedSpeedModelId = selectedId;
@@ -1059,13 +1252,13 @@ function renderSpeedAnalysis(data) {
     if (!models.length) {
       const opt = document.createElement('option');
       opt.value = '';
-      opt.textContent = '（無符合樣本）';
+      opt.textContent = t('speed.noModels');
       filterSelect.appendChild(opt);
     } else {
       for (const m of models) {
         const opt = document.createElement('option');
         opt.value = m.modelId;
-        opt.textContent = `${m.modelLabel} (${m.sampleCount} 次)`;
+        opt.textContent = t('speed.modelOption', { label: m.modelLabel, count: m.sampleCount });
         filterSelect.appendChild(opt);
       }
       filterSelect.value = selectedId;
@@ -1078,12 +1271,15 @@ function renderSpeedAnalysis(data) {
       baselineBox.textContent = '';
       const head = document.createElement('div');
       head.className = 'muted';
-      head.textContent = `今日（n=${vs.todaySampleCount}）vs 近 7 天基準中位數（n=${vs.baselineSampleCount}）`;
+      head.textContent = t('speed.baselineTitle', {
+        today: vs.todaySampleCount,
+        base: vs.baselineSampleCount,
+      });
       const row = document.createElement('div');
       row.className = 'speed-baseline-metrics';
       row.appendChild(makeDeltaSpan('TTFT', vs.ttftDeltaPct, true));
       row.appendChild(makeDeltaSpan('TPS', vs.tpsDeltaPct, false));
-      row.appendChild(makeDeltaSpan('總耗時', vs.totalDeltaPct, true));
+      row.appendChild(makeDeltaSpan(t('speed.deltaTotal'), vs.totalDeltaPct, true));
       baselineBox.appendChild(head);
       baselineBox.appendChild(row);
     } else {
@@ -1094,7 +1290,7 @@ function renderSpeedAnalysis(data) {
     if (!rows.length) {
       const empty = document.createElement('div');
       empty.className = 'muted';
-      empty.textContent = '此篩選條件下尚無速度樣本';
+      empty.textContent = t('speed.emptyDate');
       listEl.appendChild(empty);
       return;
     }
@@ -1106,28 +1302,31 @@ function renderSpeedAnalysis(data) {
       head.className = 'speed-item-head';
       const title = document.createElement('span');
       title.className = 'speed-item-title';
-      title.textContent = r.label;
+      title.textContent = formatSpeedDateLabel(r);
       if (r.isInsufficient) {
         const badge = document.createElement('span');
         badge.className = 'insufficient-badge';
-        badge.textContent = '樣本不足';
+        badge.textContent = t('speed.insufficient');
         title.appendChild(badge);
       }
       const right = document.createElement('span');
       right.className = 'muted';
-      right.textContent = `${fmtInt(r.sampleCount)} 次`;
+      right.textContent = t('speed.calls', { count: fmtInt(r.sampleCount) });
       head.appendChild(title);
       head.appendChild(right);
 
       const grid = document.createElement('div');
       grid.className = 'speed-metrics-grid';
-      grid.appendChild(createSpeedMetricCell('TTFT 中位', fmtSec(r.medianTtftSec)));
-      grid.appendChild(createSpeedMetricCell('TPS 中位', fmtTps(r.medianTps)));
-      grid.appendChild(createSpeedMetricCell('總耗時中位', fmtSec(r.medianTotalSec)));
+      grid.appendChild(createSpeedMetricCell(t('speed.medianTtft'), fmtSec(r.medianTtftSec)));
+      grid.appendChild(createSpeedMetricCell(t('speed.medianTps'), fmtTps(r.medianTps)));
+      grid.appendChild(createSpeedMetricCell(t('speed.medianTotal'), fmtSec(r.medianTotalSec)));
 
       const sub = document.createElement('div');
       sub.className = 'speed-item-sub';
-      sub.textContent = `中位輸出 ${fmtInt(r.medianOutputTokens)} tok · 中位思考 ${fmtInt(r.medianThinkingTokens)} tok`;
+      sub.textContent = t('speed.dateSub', {
+        out: fmtInt(r.medianOutputTokens),
+        think: fmtInt(r.medianThinkingTokens),
+      });
 
       item.appendChild(head);
       item.appendChild(grid);
@@ -1145,7 +1344,7 @@ function renderSpeedAnalysis(data) {
     if (!routes.length) {
       const empty = document.createElement('div');
       empty.className = 'muted';
-      empty.textContent = '此篩選條件下尚無路由樣本';
+      empty.textContent = t('speed.emptyRoute');
       listEl.appendChild(empty);
       return;
     }
@@ -1166,24 +1365,27 @@ function renderSpeedAnalysis(data) {
       if (r.isInsufficient) {
         const badge = document.createElement('span');
         badge.className = 'insufficient-badge';
-        badge.textContent = '樣本不足';
+        badge.textContent = t('speed.insufficient');
         title.appendChild(badge);
       }
       const right = document.createElement('span');
       right.className = 'muted';
-      right.textContent = `${fmtInt(r.sampleCount)} 次`;
+      right.textContent = t('speed.calls', { count: fmtInt(r.sampleCount) });
       head.appendChild(title);
       head.appendChild(right);
 
       const grid = document.createElement('div');
       grid.className = 'speed-metrics-grid';
-      grid.appendChild(createSpeedMetricCell('TTFT 中位', fmtSec(r.medianTtftSec)));
-      grid.appendChild(createSpeedMetricCell('TPS 中位', fmtTps(r.medianTps)));
-      grid.appendChild(createSpeedMetricCell('總耗時中位', fmtSec(r.medianTotalSec)));
+      grid.appendChild(createSpeedMetricCell(t('speed.medianTtft'), fmtSec(r.medianTtftSec)));
+      grid.appendChild(createSpeedMetricCell(t('speed.medianTps'), fmtTps(r.medianTps)));
+      grid.appendChild(createSpeedMetricCell(t('speed.medianTotal'), fmtSec(r.medianTotalSec)));
 
       const sub = document.createElement('div');
       sub.className = 'speed-item-sub';
-      sub.textContent = `中位輸出 ${fmtInt(r.medianOutputTokens)} tok · 中位思考 ${fmtInt(r.medianThinkingTokens)} tok`;
+      sub.textContent = t('speed.dateSub', {
+        out: fmtInt(r.medianOutputTokens),
+        think: fmtInt(r.medianThinkingTokens),
+      });
 
       item.appendChild(head);
       item.appendChild(grid);
@@ -1194,7 +1396,7 @@ function renderSpeedAnalysis(data) {
   }
 
   filterBar.classList.remove('hidden');
-  filterLabel.textContent = '模型家族';
+  filterLabel.textContent = t('speed.filterFamily');
   const families = data?.byThinkingTier?.availableFamilies || [];
   if (!selectedSpeedFamily || !families.some((f) => f.family === selectedSpeedFamily)) {
     selectedSpeedFamily = families[0]?.family || '';
@@ -1204,13 +1406,13 @@ function renderSpeedAnalysis(data) {
   if (!families.length) {
     const opt = document.createElement('option');
     opt.value = '';
-    opt.textContent = '（無符合家族）';
+    opt.textContent = t('speed.noFamilies');
     filterSelect.appendChild(opt);
   } else {
     for (const f of families) {
       const opt = document.createElement('option');
       opt.value = f.family;
-      opt.textContent = `${f.family} (${f.sampleCount} 次)`;
+      opt.textContent = t('speed.modelOption', { label: f.family, count: f.sampleCount });
       filterSelect.appendChild(opt);
     }
     filterSelect.value = selectedSpeedFamily;
@@ -1221,39 +1423,43 @@ function renderSpeedAnalysis(data) {
   if (!tiers.length) {
     const empty = document.createElement('div');
     empty.className = 'muted';
-    empty.textContent = '此家族尚無思考層級樣本';
+    empty.textContent = t('speed.emptyTier');
     listEl.appendChild(empty);
     return;
   }
 
-  for (const t of tiers) {
+  for (const tierObj of tiers) {
     const item = document.createElement('div');
     item.className = 'speed-item';
     const head = document.createElement('div');
     head.className = 'speed-item-head';
     const title = document.createElement('span');
     title.className = 'speed-item-title';
-    title.textContent = `${group.family} · ${t.tier}`;
-    if (t.isInsufficient) {
+    title.textContent = `${group.family} · ${formatTierLabel(tierObj)}`;
+    if (tierObj.isInsufficient) {
       const badge = document.createElement('span');
       badge.className = 'insufficient-badge';
-      badge.textContent = '樣本不足';
+      badge.textContent = t('speed.insufficient');
       title.appendChild(badge);
     }
     const right = document.createElement('span');
     right.className = 'muted';
-    right.textContent = `${fmtInt(t.sampleCount)} 次`;
+    right.textContent = t('speed.calls', { count: fmtInt(tierObj.sampleCount) });
     head.appendChild(title);
     head.appendChild(right);
 
     const grid = document.createElement('div');
     grid.className = 'speed-metrics-grid tier-primary';
-    grid.appendChild(createSpeedMetricCell('總耗時中位', fmtSec(t.medianTotalSec), true));
-    grid.appendChild(createSpeedMetricCell('TTFT 中位', fmtSec(t.medianTtftSec), true));
+    grid.appendChild(createSpeedMetricCell(t('speed.medianTotal'), fmtSec(tierObj.medianTotalSec), true));
+    grid.appendChild(createSpeedMetricCell(t('speed.medianTtft'), fmtSec(tierObj.medianTtftSec), true));
 
     const sub = document.createElement('div');
     sub.className = 'speed-item-sub';
-    sub.textContent = `TPS 中位 ${fmtTps(t.medianTps)} · 中位思考 ${fmtInt(t.medianThinkingTokens)} tok · 中位輸出 ${fmtInt(t.medianOutputTokens)} tok`;
+    sub.textContent = t('speed.tierSub', {
+      tps: fmtTps(tierObj.medianTps),
+      think: fmtInt(tierObj.medianThinkingTokens),
+      out: fmtInt(tierObj.medianOutputTokens),
+    });
 
     item.appendChild(head);
     item.appendChild(grid);
@@ -1288,7 +1494,7 @@ async function fetchSpeedAnalysis(force = false) {
     listEl.textContent = '';
     const errDiv = document.createElement('div');
     errDiv.className = 'muted';
-    errDiv.textContent = `速度分析讀取失敗：${err?.message || err}`;
+    errDiv.textContent = t('speed.loadError', { err: err?.message || err });
     listEl.appendChild(errDiv);
   }
 }
@@ -1363,10 +1569,35 @@ function switchMainTab(tabId) {
   updateActiveTabPolling();
 }
 
-async function callOverlay(action) {
+function applyOverlayButtonState(state) {
   const btn = el('overlayToggleBtn');
   const setBtn = el('settingsOverlayToggleBtn');
   const resetBtn = el('settingsResetPosBtn');
+  if (!btn || !setBtn || !resetBtn) return;
+  if (!state) return;
+  if (state.error) {
+    btn.classList.add('hidden');
+    setBtn.disabled = true;
+    setBtn.textContent = t('settings.overlayUnreachable');
+    return;
+  }
+  if (!state.supported) {
+    btn.classList.add('hidden');
+    setBtn.disabled = true;
+    setBtn.textContent = t('settings.overlayWindowsOnly');
+    resetBtn.disabled = true;
+    return;
+  }
+  btn.classList.remove('hidden');
+  btn.classList.toggle('active', Boolean(state.running));
+  btn.textContent = state.running ? t('capsule.overlayOn') : t('capsule.overlayOff');
+  setBtn.disabled = false;
+  resetBtn.disabled = false;
+  setBtn.classList.toggle('active', Boolean(state.running));
+  setBtn.textContent = state.running ? t('settings.overlayOnLong') : t('settings.overlayOffLong');
+}
+
+async function callOverlay(action) {
   try {
     const res = await apiFetch('/api/overlay', {
       method: 'POST',
@@ -1374,24 +1605,11 @@ async function callOverlay(action) {
       body: JSON.stringify({ action }),
     });
     const state = await res.json();
-    if (!res.ok || !state?.supported) {
-      btn.classList.add('hidden');
-      setBtn.disabled = true;
-      setBtn.textContent = '僅支援 Windows';
-      resetBtn.disabled = true;
-      return;
-    }
-    btn.classList.remove('hidden');
-    btn.classList.toggle('active', Boolean(state.running));
-    btn.textContent = state.running ? '懸浮列：開' : '懸浮列：關';
-    setBtn.disabled = false;
-    resetBtn.disabled = false;
-    setBtn.classList.toggle('active', Boolean(state.running));
-    setBtn.textContent = state.running ? '懸浮列：開（點擊隱藏）' : '懸浮列：關（點擊開啟）';
+    lastOverlayState = res.ok ? state : { supported: false };
+    applyOverlayButtonState(lastOverlayState);
   } catch {
-    btn.classList.add('hidden');
-    setBtn.disabled = true;
-    setBtn.textContent = '無法連線懸浮列';
+    lastOverlayState = { error: true };
+    applyOverlayButtonState(lastOverlayState);
   }
 }
 
@@ -1491,6 +1709,12 @@ el('panelThemeGroup').addEventListener('click', (e) => {
   void saveUiTheme({ panel: btn.dataset.mode });
 });
 
+el('uiLocaleGroup').addEventListener('click', (e) => {
+  const btn = e.target.closest('.seg-btn');
+  if (!btn?.dataset?.locale) return;
+  void saveUiLocale(btn.dataset.locale);
+});
+
 el('overlayBreakdownGroup').addEventListener('click', (e) => {
   const btn = e.target.closest('.seg-btn');
   if (!btn || btn.dataset.show === undefined) return;
@@ -1530,9 +1754,9 @@ el('settingsResetPosBtn').addEventListener('click', async () => {
       body: JSON.stringify({ action: 'reset' }),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    foot.textContent = '已重設懸浮列為自動避讓位置（下次輪詢套用）・僅走 127.0.0.1 本機 RPC';
+    foot.textContent = t('settings.resetPosDone');
   } catch (err) {
-    foot.textContent = `重設失敗：${err?.message || err}`;
+    foot.textContent = t('settings.resetPosError', { err: err?.message || err });
   }
 });
 
@@ -1565,6 +1789,7 @@ if (window.matchMedia) {
 void (async () => {
   applyPanelTheme();
   await ensureStandaloneAuth();
+  await loadI18nCatalog();
   void fetchSnapshot(false);
   void callOverlay('status');
   startPolling();

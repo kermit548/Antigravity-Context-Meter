@@ -6,6 +6,10 @@ An official Google Antigravity Sidecar UI plugin (`context-meter`) that monitors
 
 ---
 
+[Usage Guide](#usage-guide)   ·   [Features](#1-implemented-features)   ·   [AI Install](#2-installation-guide-for-ai-agents)   ·   [Security](#3-security--tos-compliance)
+
+---
+
 ## Screenshots
 
 | Side Statistics Panel | Windows Desktop Floating Overlay |
@@ -74,15 +78,18 @@ An official Google Antigravity Sidecar UI plugin (`context-meter`) that monitors
   - Added collapsible `上下文組成拆解` (2 layers × 10 categories + 2 expandable child groups), reading `generatorMetadata.tokenBreakdown` and `messagePrompts` first, falling back to CJK/ASCII text estimation calibrated to total context tokens.
   - Extracted standalone `統計週期` cards (`5h / 1d / 7d / 14d / 30d`) above both `用量統計` and `速度對比`; rendered uncached input in `用量統計` with a 40% white overlay over the model color (plain text sub-row), labeled USD costs explicitly, and added a `用量趨勢` weekly 2-hour-slot heatmap (`Token 用量 / 呼叫次數 / TTFT 延遲`; shows `資料過少，無法顯示` for `< 7d` windows).
   - Added `速度對比` (median-based metrics, 4 output-length buckets, `byDate` with 7-day baseline deltas, `byRoute` separated strictly by `modelId`, and `byThinkingTier` highlighting median total/TTFT time with `n < 5` low-sample badges).
-  - Simplified the top capsule bar to 3 items (context ratio, overlay toggle, refresh), moved quota tracking selection to `外掛設定`, added a show/hide switch for the overlay context breakdown card, and replaced WPF `ComboBox` templates in `overlay.ps1` for true dark-mode dropdown support.
+  - Simplified the top capsule bar to 3 items (context ratio, overlay toggle, refresh), moved quota tracking selection to `外掛設定`, added a show/hide switch for the overlay context breakdown card, and replaced WPF `ComboBox` templates (and closed-state `ItemTemplate` binding) in `overlay.ps1` for true dark-mode dropdown rendering.
+  - **API Key Model IDs (`sidecars/raw.js`)**: Added `M461`–`M468` and `M37` display labels and updated `M669` (`Gemini Helium (Orchestrator)`).
+  - **Full i18n Support with Follow-App Default (`i18n/`, `sidecars/panel/i18n.mjs`)**: Added original `en`, `zh-TW`, and `zh-CN` locale catalogs aligned with official terminology; automatically reads Antigravity's `app_storage.json["agy.locale"]` (falling back to system locale). Added a `Language` switcher in Tab 4 (`English` / `繁體中文` / `简体中文` / `Follow App`) that updates both the side panel and Windows floating overlay (`Apply-OverlayLabels`) live.
+  - **Antigravity v2.43.1 Multilingual UIA & Stability Fixes (`overlay.ps1`)**: Added a trilingual `$uiaI18n` matcher table (including `Hyperlink` support for left-nav `Plugins`/`外掛程式`/`插件` and official side-panel/tab labels), bounded `Open Plugin Page` click targets to the main content area, fixed `Find-SearchContextMeterResult` `$matches` automatic-variable shadowing that caused spurious Edge fallbacks, and added `透過 Google 搜尋` exclusion matching.
 
 ### 1.2 Three-Tier User Interface
 
 | UI Surface | File(s) | Description |
 | --- | --- | --- |
 | Floating Status Capsule (Red Box) | `sidecars/panel/overlay.ps1` | Native Windows WPF capsule anchored by default to the left of the main conversation titlebar options button (auto-realigning when toggling the side panel, right-click draggable with persistent position saved to `settings.json`, auto-hides when unfocused or minimized). Displays tracked quota % and window (`5h` / `7d`), context usage %, live `tok/s`, and total tokens. |
-| Compact Info Dropdown (Orange Box) | `sidecars/panel/overlay.ps1` | Left-click the capsule to open. Includes auto-follow / manual conversation selector, tracked quota pool selector, 7 core metric rows, `Open Side Panel`, `Refresh (Conv + Quota)`, `Alignment Mode (Reset / Restore Auto-Align)`, `Hide Floating Bar`, and `Open Plugin Page` (multi-stage UIA navigation through `Plugins` → `Installed` → `Context & Token Meter`). |
-| Native Side Panel (`AUX_PANE`) | `sidecars/panel/index.html`, `app.js`, `styles.css` | 4-tab dashboard inside Antigravity's right auxiliary pane (`即時監控` / `用量統計` / `速度對比` / `外掛設定`) with dual-theme settings, floating-bar toggle, conversation selector inside `#contextCard`, context progress/cache split/10-category breakdown, last 12 steps table, quota pool countdowns with pin toggles, 5-window per-model usage distribution (orange uncached emphasis and top-right USD), and median-based speed comparison. |
+| Compact Info Dropdown (Orange Box) | `sidecars/panel/overlay.ps1` | Left-click the capsule to open. Includes auto-follow / manual conversation selector, 5 core metric rows, standalone Context Breakdown card, live i18n sync, `Open in Side Panel`, `Refresh (Chat + Quota)`, `Alignment Mode (Reset / Restore Auto-Align)`, `Hide Overlay`, and `Open Plugin Page` (region-bounded UIA navigation through `Plugins` → `Installed` → `Context & Token Meter`). |
+| Native Side Panel (`AUX_PANE`) | `sidecars/panel/index.html`, `app.js`, `styles.css` | 4-tab dashboard inside Antigravity's right auxiliary pane (`Live Monitor` / `Usage Stats` / `Speed Compare` / `Settings`) with dual-theme and language settings, quota tracking target selector, floating-bar toggle, conversation selector inside `#contextCard`, context progress/cache split/10-category breakdown, last 12 steps table, quota pool countdowns with pin toggles, 5-window per-model usage distribution (40% white overlay uncached bar and top-right `USD` costs), weekly time heatmap, and median-based speed comparison. |
 
 ### 1.3 Repository Structure
 
@@ -97,16 +104,21 @@ Antigravity-Context-Meter/
 │   ├── logo.svg                # Plugin icon
 │   ├── screenshot-overlay.png  # Windows desktop floating overlay screenshot
 │   └── screenshot-panel.png    # Side panel screenshot
+├── i18n/
+│   ├── en.json                 # English catalog
+│   ├── zh-TW.json              # Traditional Chinese catalog
+│   └── zh-CN.json              # Simplified Chinese catalog
 └── sidecars/
     ├── raw.js                  # Model fallback names, display overrides, and API pricing rules
     └── panel/
         ├── sidecar.json        # Sidecar AUX_PANE configuration
-        ├── main.mjs            # Local Node.js HTTP server & Windows overlay launcher
+        ├── main.mjs            # Local Node.js HTTP server, i18n API & overlay launcher
+        ├── i18n.mjs            # Shared locale detection, loader & formatter module
         ├── metrics.mjs         # 127.0.0.1 RPC client & telemetry analyzer
-        ├── metrics.test.mjs    # 19 core unit tests
+        ├── metrics.test.mjs    # 21 core unit tests
         ├── index.html          # Side panel HTML
         ├── styles.css          # Side panel styles
-        ├── app.js              # Frontend polling & rendering logic
+        ├── app.js              # Frontend polling & i18n rendering logic
         └── overlay.ps1         # Windows WPF floating capsule & dropdown menu
 ```
 
@@ -120,7 +132,7 @@ You can hand the prompt below directly to Antigravity or any local file-capable 
 
 ```text
 Please install this repository (https://github.com/kermit548/Antigravity-Context-Meter) as a local Google Antigravity plugin:
-1. Copy this repository into "%USERPROFILE%\.gemini\config\plugins\context-meter" (or "~/.gemini/config/plugins/context-meter" on macOS/Linux), keeping plugin.json, assets/, and sidecars/ intact.
+1. Copy this repository into "%USERPROFILE%\.gemini\config\plugins\context-meter" (or "~/.gemini/config/plugins/context-meter" on macOS/Linux), keeping plugin.json, assets/, i18n/, and sidecars/ intact.
 2. Run the unit tests with "node --test sidecars/panel/metrics.test.mjs" and verify all tests pass.
 3. On Windows, run "powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File sidecars/panel/overlay.ps1 -DryRun" and verify it prints OVERLAY_DRYRUN_OK.
 4. Do not modify app.asar, language_server, or manually edit ~/.gemini/config/config.json; once finished, remind me to enable Context & Token Meter under Antigravity Plugins.
@@ -136,7 +148,7 @@ Please install this repository (https://github.com/kermit548/Antigravity-Context
   node --test sidecars/panel/metrics.test.mjs
   powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File sidecars/panel/overlay.ps1 -DryRun
   ```
-  Expected result: all `19` unit tests pass, and `-DryRun` outputs `OVERLAY_DRYRUN_OK`.
+  Expected result: all `21` unit tests pass, and `-DryRun` outputs `OVERLAY_DRYRUN_OK`.
 - **Enable the Plugin**: Instruct the user to enable **Context & Token Meter** in Antigravity under **Plugins > Installed** (if already enabled, toggle it off and back on, or restart Antigravity, to reload the sidecar process).
 
 ---
