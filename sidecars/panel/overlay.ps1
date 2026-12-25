@@ -13,7 +13,10 @@ Add-Type -AssemblyName UIAutomationTypes
 
 $win32Code = @'
 using System;
+using System.Collections;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -324,6 +327,205 @@ public static class CmWin32 {
         }
         return (int)pid;
     }
+
+    private static readonly string[] ArcPathCache = BuildArcPathCache();
+
+    private static string[] BuildArcPathCache() {
+        string[] arr = new string[101];
+        arr[0] = "";
+        for (int i = 1; i <= 100; i++) {
+            arr[i] = ComputeArcPath((double)i);
+        }
+        return arr;
+    }
+
+    private static string ComputeArcPath(double pct) {
+        if (pct <= 0.0) return "";
+        if (pct >= 99.9) return "M 8,2 A 6,6 0 1 1 7.99,2";
+        double theta = (pct / 100.0) * 2.0 * Math.PI;
+        double x = Math.Round(8.0 + 6.0 * Math.Sin(theta), 2, MidpointRounding.ToEven);
+        double y = Math.Round(8.0 - 6.0 * Math.Cos(theta), 2, MidpointRounding.ToEven);
+        int large = pct > 50.0 ? 1 : 0;
+        return string.Format(CultureInfo.InvariantCulture, "M 8,2 A 6,6 0 {0} 1 {1},{2}", large, x, y);
+    }
+
+    public static string GetArcPath(double pct) {
+        if (pct <= 0.0) return "";
+        if (pct >= 99.9) return "M 8,2 A 6,6 0 1 1 7.99,2";
+        int idx = (int)pct;
+        if ((double)idx == pct && idx >= 0 && idx <= 100) return ArcPathCache[idx];
+        return ComputeArcPath(pct);
+    }
+
+    public static string FormatCompactTokens(double num) {
+        if (num >= 1000000.0) return (num / 1000000.0).ToString("N1", CultureInfo.CurrentCulture) + "M";
+        if (num >= 1000.0) return (num / 1000.0).ToString("N1", CultureInfo.CurrentCulture) + "K";
+        return ((long)Math.Round(num, MidpointRounding.ToEven)).ToString(CultureInfo.CurrentCulture);
+    }
+
+    private static double FastDouble(object o) {
+        if (o is double) return (double)o;
+        if (o is int) return (double)(int)o;
+        if (o is long) return (double)(long)o;
+        return Convert.ToDouble(o);
+    }
+
+    public static Hashtable ComputeStandaloneDockRectHt(
+        IDictionary agBoundsPx, IDictionary workAreaPx,
+        double scaleX, double preferredWidthDip)
+    {
+        return ComputeStandaloneDockRect(
+            FastDouble(agBoundsPx["Left"]), FastDouble(agBoundsPx["Top"]),
+            FastDouble(agBoundsPx["Width"]), FastDouble(agBoundsPx["Height"]),
+            FastDouble(workAreaPx["LeftPx"]), FastDouble(workAreaPx["TopPx"]),
+            FastDouble(workAreaPx["RightPx"]), FastDouble(workAreaPx["BottomPx"]),
+            scaleX, preferredWidthDip
+        );
+    }
+
+    public static Hashtable ComputeStandaloneDockRect(
+        double agLeft, double agTop, double agWidth, double agHeight,
+        double workLeftPx, double workTopPx, double workRightPx, double workBottomPx,
+        double scaleX, double preferredWidthDip)
+    {
+        double workWidthPx = Math.Max(320.0, workRightPx - workLeftPx);
+        double workHeightPx = Math.Max(360.0, workBottomPx - workTopPx);
+        double widthPx = Math.Min(Math.Round(preferredWidthDip / scaleX, MidpointRounding.ToEven), workWidthPx);
+        double agRightPx = agLeft + agWidth;
+        double heightPx = Math.Min(Math.Max(agHeight, Math.Round(520.0 / scaleX, MidpointRounding.ToEven)), workHeightPx);
+        double topPx = Math.Max(workTopPx, Math.Min(agTop, workBottomPx - heightPx));
+        double rightSpaceDip = (workRightPx - agRightPx) * scaleX;
+        double leftPx = (rightSpaceDip >= preferredWidthDip) ? agRightPx : (agRightPx - widthPx);
+        leftPx = Math.Max(workLeftPx, Math.Min(leftPx, workRightPx - widthPx));
+
+        var ht = new Hashtable(8);
+        ht["LeftPx"] = (int)Math.Round(leftPx, MidpointRounding.ToEven);
+        ht["TopPx"] = (int)Math.Round(topPx, MidpointRounding.ToEven);
+        ht["WidthPx"] = (int)Math.Round(widthPx, MidpointRounding.ToEven);
+        ht["HeightPx"] = (int)Math.Round(heightPx, MidpointRounding.ToEven);
+        ht["LeftDip"] = (int)Math.Round(leftPx * scaleX, MidpointRounding.ToEven);
+        ht["TopDip"] = (int)Math.Round(topPx * scaleX, MidpointRounding.ToEven);
+        ht["WidthDip"] = (int)Math.Round(widthPx * scaleX, MidpointRounding.ToEven);
+        ht["HeightDip"] = (int)Math.Round(heightPx * scaleX, MidpointRounding.ToEven);
+        return ht;
+    }
+
+    private static bool ContainsIgnoreCase(string[] arr, string val) {
+        if (arr == null || string.IsNullOrEmpty(val)) return false;
+        for (int i = 0; i < arr.Length; i++) {
+            if (string.Equals(arr[i], val, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
+
+    public static object ResolveTopBarAnchorLeftPxBoxed(
+        object[] buttons, double boundsLeft, double scaleX,
+        string[] leftNavNames, string[] winCtrlNames)
+    {
+        double v = ResolveTopBarAnchorLeftPx(buttons, boundsLeft, scaleX, leftNavNames, winCtrlNames);
+        return double.IsNaN(v) ? null : (object)v;
+    }
+
+    public static double ResolveTopBarAnchorLeftPx(
+        object[] buttons, double boundsLeft, double scaleX,
+        string[] leftNavNames, string[] winCtrlNames)
+    {
+        if (buttons == null || buttons.Length == 0) return double.NaN;
+        int n = buttons.Length;
+        string[] names = new string[n];
+        double[] lefts = new double[n];
+        double[] rights = new double[n];
+        for (int i = 0; i < n; i++) {
+            IDictionary d = buttons[i] as IDictionary;
+            if (d == null) return double.NaN;
+            object nm = d["Name"];
+            string s = nm as string;
+            names[i] = s != null ? s.Trim() : (nm != null ? nm.ToString().Trim() : "");
+            lefts[i] = FastDouble(d["Left"]);
+            rights[i] = FastDouble(d["Right"]);
+        }
+        // Insertion sort (stable) by left ascending
+        for (int i = 1; i < n; i++) {
+            double kl = lefts[i];
+            double kr = rights[i];
+            string kn = names[i];
+            int j = i - 1;
+            while (j >= 0 && lefts[j] > kl) {
+                lefts[j + 1] = lefts[j];
+                rights[j + 1] = rights[j];
+                names[j + 1] = names[j];
+                j--;
+            }
+            lefts[j + 1] = kl;
+            rights[j + 1] = kr;
+            names[j + 1] = kn;
+        }
+
+        // Dedupe & filter in a single pass
+        int fCount = 0;
+        double[] fLeft = new double[n];
+        double[] fRight = new double[n];
+        string[] fName = new string[n];
+        bool hasPrev = false;
+        double prevLeft = 0.0, prevRight = 0.0;
+        for (int i = 0; i < n; i++) {
+            if (hasPrev && (lefts[i] - prevLeft) * scaleX < 6.0 && rights[i] <= prevRight + 6.0) {
+                continue;
+            }
+            hasPrev = true;
+            prevLeft = lefts[i];
+            prevRight = rights[i];
+
+            string nm = names[i];
+            if (nm.Length > 0 && ContainsIgnoreCase(leftNavNames, nm)) continue;
+            if (nm.Length == 0) {
+                double sDip = (lefts[i] - boundsLeft) * scaleX;
+                double eDip = (rights[i] - boundsLeft) * scaleX;
+                if (sDip < 180.0 || eDip < 250.0) continue;
+            }
+            fLeft[fCount] = lefts[i];
+            fRight[fCount] = rights[i];
+            fName[fCount] = nm;
+            fCount++;
+        }
+        if (fCount == 0) return double.NaN;
+
+        // Group by gap > 28 DIP, track rightGroups
+        int[] rgStart = new int[fCount];
+        int[] rgEnd = new int[fCount];
+        int rgCount = 0;
+        int curStart = 0;
+        for (int i = 1; i <= fCount; i++) {
+            bool split = (i == fCount) || ((fLeft[i] - fRight[i - 1]) * scaleX > 28.0);
+            if (split) {
+                double startDip = (fLeft[curStart] - boundsLeft) * scaleX;
+                double endDip = (fRight[i - 1] - boundsLeft) * scaleX;
+                if (!(startDip < 120.0 && endDip < 220.0)) {
+                    rgStart[rgCount] = curStart;
+                    rgEnd[rgCount] = i - 1;
+                    rgCount++;
+                }
+                curStart = i;
+            }
+        }
+        if (rgCount == 0) return double.NaN;
+        if (rgCount >= 2) return fLeft[rgStart[rgCount - 2]];
+
+        bool hasNamedInfo = false;
+        bool hasNonWinCtrl = false;
+        for (int i = rgStart[0]; i <= rgEnd[0]; i++) {
+            string nm = fName[i];
+            if (nm.Length > 0) {
+                hasNamedInfo = true;
+                if (!ContainsIgnoreCase(winCtrlNames, nm)) {
+                    hasNonWinCtrl = true;
+                    break;
+                }
+            }
+        }
+        if (hasNamedInfo && !hasNonWinCtrl) return double.NaN;
+        return fLeft[rgStart[0]];
+    }
 }
 '@
 
@@ -385,24 +587,16 @@ $uiaI18n = ConvertFrom-Json @'
 
 function Get-ArcPath {
     param([double]$Pct)
-    if ($Pct -le 0) { return "" }
-    if ($Pct -ge 99.9) { return "M 8,2 A 6,6 0 1 1 7.99,2" }
-    $theta = ($Pct / 100.0) * 2.0 * [Math]::PI
-    $x = [Math]::Round(8.0 + 6.0 * [Math]::Sin($theta), 2)
-    $y = [Math]::Round(8.0 - 6.0 * [Math]::Cos($theta), 2)
-    $large = if ($Pct -gt 50.0) { 1 } else { 0 }
-    return "M 8,2 A 6,6 0 $large 1 $x,$y"
+    return [CmWin32]::GetArcPath($Pct)
 }
 
 function Format-CompactTokens {
     param([double]$Num)
-    if ($Num -ge 1000000.0) { return ("{0:N1}M" -f ($Num / 1000000.0)) }
-    if ($Num -ge 1000.0) { return ("{0:N1}K" -f ($Num / 1000.0)) }
-    return ([Math]::Round($Num)).ToString()
+    return [CmWin32]::FormatCompactTokens($Num)
 }
 
-$LEFT_NAV_BUTTON_NAMES = @($uiaI18n.leftNavNames)
-$WINDOW_CTRL_BUTTON_NAMES = @($uiaI18n.windowCtrlNames)
+[string[]]$LEFT_NAV_BUTTON_NAMES = @($uiaI18n.leftNavNames)
+[string[]]$WINDOW_CTRL_BUTTON_NAMES = @($uiaI18n.windowCtrlNames)
 
 function Get-WindowScaleFromDpi {
     param([IntPtr]$Hwnd)
@@ -444,129 +638,25 @@ function Get-WorkAreaForWindow {
 
 function Compute-StandaloneDockRect {
     param(
-        [hashtable]$AgBoundsPx,
-        [hashtable]$WorkAreaPx,
+        $AgBoundsPx,
+        $WorkAreaPx,
         [double]$ScaleX = 1.0,
         [double]$PreferredWidthDip = 420.0
     )
-    $workLeftPx = [double]$WorkAreaPx.LeftPx
-    $workTopPx = [double]$WorkAreaPx.TopPx
-    $workRightPx = [double]$WorkAreaPx.RightPx
-    $workBottomPx = [double]$WorkAreaPx.BottomPx
-    $workWidthPx = [Math]::Max(320.0, $workRightPx - $workLeftPx)
-    $workHeightPx = [Math]::Max(360.0, $workBottomPx - $workTopPx)
-
-    $widthPx = [Math]::Min([Math]::Round($PreferredWidthDip / $ScaleX), $workWidthPx)
-    $agRightPx = [double]$AgBoundsPx.Left + [double]$AgBoundsPx.Width
-    $agTopPx = [double]$AgBoundsPx.Top
-    $agHeightPx = [double]$AgBoundsPx.Height
-
-    $heightPx = [Math]::Min([Math]::Max($agHeightPx, [Math]::Round(520.0 / $ScaleX)), $workHeightPx)
-    $topPx = [Math]::Max($workTopPx, [Math]::Min($agTopPx, $workBottomPx - $heightPx))
-
-    $rightSpaceDip = ($workRightPx - $agRightPx) * $ScaleX
-    if ($rightSpaceDip -ge $PreferredWidthDip) {
-        $leftPx = $agRightPx
-    } else {
-        $leftPx = $agRightPx - $widthPx
-    }
-    $leftPx = [Math]::Max($workLeftPx, [Math]::Min($leftPx, $workRightPx - $widthPx))
-
-    return @{
-        LeftPx = [int][Math]::Round($leftPx)
-        TopPx = [int][Math]::Round($topPx)
-        WidthPx = [int][Math]::Round($widthPx)
-        HeightPx = [int][Math]::Round($heightPx)
-        LeftDip = [int][Math]::Round($leftPx * $ScaleX)
-        TopDip = [int][Math]::Round($topPx * $ScaleX)
-        WidthDip = [int][Math]::Round($widthPx * $ScaleX)
-        HeightDip = [int][Math]::Round($heightPx * $ScaleX)
-    }
+    return [CmWin32]::ComputeStandaloneDockRectHt($AgBoundsPx, $WorkAreaPx, $ScaleX, $PreferredWidthDip)
 }
 
 function Resolve-TopBarAnchorLeftPx {
     param(
-        [object[]]$Buttons,
-        [hashtable]$Bounds,
+        $Buttons,
+        $Bounds,
         [double]$ScaleX = 1.0
     )
     if (-not $Buttons -or $Buttons.Count -eq 0 -or -not $Bounds) { return $null }
-    $sorted = @($Buttons | Sort-Object { [double]$_.Left })
-    $deduped = New-Object System.Collections.ArrayList
-    foreach ($b in $sorted) {
-        if ($deduped.Count -gt 0) {
-            $prev = $deduped[$deduped.Count - 1]
-            if (([double]$b.Left - [double]$prev.Left) * $ScaleX -lt 6.0 -and [double]$b.Right -le ([double]$prev.Right + 6.0)) {
-                continue
-            }
-        }
-        [void]$deduped.Add($b)
-    }
-    if ($deduped.Count -eq 0) { return $null }
-
-    $filtered = New-Object System.Collections.ArrayList
-    foreach ($b in $deduped) {
-        $name = if ($b.ContainsKey('Name') -and $b.Name) { ([string]$b.Name).Trim() } else { '' }
-        if ($name -and ($LEFT_NAV_BUTTON_NAMES -icontains $name)) {
-            continue
-        }
-        $startDipFromLeft = ([double]$b.Left - [double]$Bounds.Left) * $ScaleX
-        $endDipFromLeft = ([double]$b.Right - [double]$Bounds.Left) * $ScaleX
-        if (-not $name -and ($startDipFromLeft -lt 180.0 -or $endDipFromLeft -lt 250.0)) {
-            continue
-        }
-        [void]$filtered.Add($b)
-    }
-    if ($filtered.Count -eq 0) { return $null }
-
-    $groups = New-Object System.Collections.ArrayList
-    $curGroup = New-Object System.Collections.ArrayList
-    [void]$curGroup.Add($filtered[0])
-    for ($i = 1; $i -lt $filtered.Count; $i++) {
-        $prev = $filtered[$i - 1]
-        $cur = $filtered[$i]
-        $gapDip = ([double]$cur.Left - [double]$prev.Right) * $ScaleX
-        if ($gapDip -gt 28.0) {
-            [void]$groups.Add(@($curGroup.ToArray()))
-            $curGroup = New-Object System.Collections.ArrayList
-        }
-        [void]$curGroup.Add($cur)
-    }
-    [void]$groups.Add(@($curGroup.ToArray()))
-
-    $rightGroups = New-Object System.Collections.ArrayList
-    foreach ($g in $groups) {
-        $startDipFromLeft = ([double]$g[0].Left - [double]$Bounds.Left) * $ScaleX
-        $endDipFromLeft = ([double]$g[$g.Count - 1].Right - [double]$Bounds.Left) * $ScaleX
-        if ($startDipFromLeft -lt 120.0 -and $endDipFromLeft -lt 220.0) {
-            continue
-        }
-        [void]$rightGroups.Add($g)
-    }
-
-    if ($rightGroups.Count -eq 0) { return $null }
-
-    if ($rightGroups.Count -ge 2) {
-        $targetGroup = $rightGroups[$rightGroups.Count - 2]
-        return [double]$targetGroup[0].Left
-    }
-
-    $onlyGroup = $rightGroups[0]
-    $hasNamedInfo = $false
-    $hasNonWinCtrl = $false
-    foreach ($b in $onlyGroup) {
-        $name = if ($b.ContainsKey('Name') -and $b.Name) { ([string]$b.Name).Trim() } else { '' }
-        if ($name) {
-            $hasNamedInfo = $true
-            if ($WINDOW_CTRL_BUTTON_NAMES -inotcontains $name) {
-                $hasNonWinCtrl = $true
-            }
-        }
-    }
-    if ($hasNamedInfo -and -not $hasNonWinCtrl) {
-        return $null
-    }
-    return [double]$onlyGroup[0].Left
+    return [CmWin32]::ResolveTopBarAnchorLeftPxBoxed(
+        $Buttons, [double]$Bounds.Left, $ScaleX,
+        $LEFT_NAV_BUTTON_NAMES, $WINDOW_CTRL_BUTTON_NAMES
+    )
 }
 
 $capsuleXaml = @'

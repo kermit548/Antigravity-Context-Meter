@@ -35,6 +35,7 @@ import {
   resolveActiveConversation,
   resolveTrackedQuota,
 } from './metrics.mjs';
+import { MODEL_PRICING_RULES, findModelPricingRule } from '../raw.js';
 
 test('isStrictLoopbackAddress accepts loopback host:port and rejects remote hosts', () => {
   assert.equal(isStrictLoopbackAddress('localhost:54247'), true);
@@ -1102,4 +1103,89 @@ test('i18n locale normalization, app_storage detection, priority, formatting, an
   assert.equal(ovTw.currentConv, twCat['overlay.currentConv']);
   assert.equal(Object.keys(ovTw.breakdownLabels).length, 10);
   assert.equal(ovTw.breakdownLabels.systemPrompt, twCat['ctx.cat.systemPrompt']);
+});
+
+test('parseModelsCatalog clientModelConfigs and findModelPricingRule preserve exact edge-case parity', () => {
+  const catalog = parseModelsCatalog(
+    {
+      response: {
+        models: {
+          'live-m526': {
+            model: 'MODEL_PLACEHOLDER_M526',
+            displayName: 'Live Hydrogen Medium',
+            maxTokens: 200000,
+            quotaInfo: { remainingFraction: 0.9, resetTime: '2026-12-26T00:00:00Z' },
+          },
+        },
+      },
+    },
+    {
+      userStatus: {
+        cascadeModelConfigData: {
+          clientModelConfigs: [
+            {
+              modelOrAlias: { model: 'MODEL_PLACEHOLDER_M525' },
+              label: 'Custom Client Hydrogen High',
+              quotaInfo: { remainingFraction: 0.42, resetTime: '2026-12-26T01:00:00Z' },
+            },
+            {
+              modelOrAlias: { model: 'MODEL_PLACEHOLDER_M530' },
+              label: 'Client Hydrogen Tiered High',
+              quotaInfo: { remainingFraction: 0.33, resetTime: '2026-12-26T02:00:00Z' },
+            },
+            {
+              modelOrAlias: { model: 'MODEL_PLACEHOLDER_M526' },
+              label: 'Should Not Override Live',
+              quotaInfo: { remainingFraction: 0.11, resetTime: '2026-12-26T03:00:00Z' },
+            },
+          ],
+        },
+      },
+    }
+  );
+  assert.equal(catalog.MODEL_PLACEHOLDER_M525.displayName, 'Custom Client Hydrogen High');
+  assert.equal(catalog.MODEL_PLACEHOLDER_M525.remainingFraction, 0.42);
+  assert.equal(catalog.MODEL_PLACEHOLDER_M525.resetTime, '2026-12-26T01:00:00Z');
+  assert.equal(catalog.MODEL_PLACEHOLDER_M530.displayName, 'Gemini 4 Hydrogen (High - Tiered)');
+  assert.equal(catalog.MODEL_PLACEHOLDER_M530.remainingFraction, 0.33);
+  assert.equal(catalog.MODEL_PLACEHOLDER_M526.displayName, 'Live Hydrogen Medium');
+  assert.equal(catalog.MODEL_PLACEHOLDER_M526.maxTokens, 200000);
+  assert.equal(catalog.MODEL_PLACEHOLDER_M526.remainingFraction, 0.9);
+
+  const mixedRule = findModelPricingRule('MODEL_GOOGLE_GEMINI_2_5_FLASH', 'Gemini 2.5 Pro');
+  assert.equal(mixedRule, MODEL_PRICING_RULES[11]);
+  assert.equal(mixedRule.input, 1.25);
+
+  const ids = [
+    'MODEL_GOOGLE_GEMINI_2_5_FLASH',
+    'MODEL_GOOGLE_GEMINI_2_5_FLASH_LITE',
+    'MODEL_GOOGLE_GEMINI_2_5_PRO',
+    'MODEL_PLACEHOLDER_M16',
+    'MODEL_PLACEHOLDER_M18',
+    'MODEL_PLACEHOLDER_M35',
+    'MODEL_PLACEHOLDER_M26',
+  ];
+  const labels = [
+    'Gemini 2.5 Pro',
+    'Gemini 2.5 Flash',
+    'Gemini 2.5 Flash Lite',
+    'Gemini 3 Pro',
+    'Gemini 3 Flash',
+    'Gemini 3.1 Flash Lite',
+    'Gemini 3.5 Flash Lite',
+    'Gemini 3.5 Flash',
+    'Gemini 3.6 Flash',
+    'Gemini 3.8 Flash',
+    'Gemini 3.1 Flash Image',
+    'Opus 4.6',
+    'Sonnet 4.6',
+    '',
+  ];
+  for (const id of ids) {
+    for (const label of labels) {
+      const key = `${label} ${id}`.toLowerCase();
+      const expected = MODEL_PRICING_RULES.find((r) => r.match(key)) || null;
+      assert.equal(findModelPricingRule(id, label), expected, `${id} | ${label}`);
+    }
+  }
 });

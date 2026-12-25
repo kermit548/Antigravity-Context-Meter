@@ -129,3 +129,41 @@ export const MODEL_PRICING_RULES = Object.freeze([
   { match: (s) => s.includes('opus'), input: 4.0, cache: 0.2, output: 20.0 },
   { match: (s) => s.includes('sonnet'), input: 2.0, cache: 0.1, output: 10.0 },
 ]);
+
+export function findModelPricingRule(modelId = '', modelLabel = '') {
+  const key = `${modelLabel} ${modelId}`.toLowerCase();
+  if (key.indexOf('gemini') !== -1) {
+    if (key.indexOf('helium') !== -1) return MODEL_PRICING_RULES[0];
+    if (key.indexOf('carbon') !== -1 || key.indexOf('argon') !== -1) return MODEL_PRICING_RULES[1];
+    if (key.indexOf('neon') !== -1) return MODEL_PRICING_RULES[2];
+    if (key.indexOf('hydrogen') !== -1) return MODEL_PRICING_RULES[3];
+    const hasFlash = key.indexOf('flash') !== -1;
+    const hasLite = hasFlash && key.indexOf('lite') !== -1;
+    if (hasFlash) {
+      if (hasLite) {
+        if (key.indexOf('3.5') !== -1) return MODEL_PRICING_RULES[4];
+        if (key.indexOf('3.1') !== -1) return MODEL_PRICING_RULES[5];
+      }
+      if (key.indexOf('3.8') !== -1 || key.indexOf('3.7') !== -1) return MODEL_PRICING_RULES[6];
+      if (key.indexOf('3.6') !== -1) return MODEL_PRICING_RULES[7];
+      if (key.indexOf('3.5') !== -1) return MODEL_PRICING_RULES[8];
+      if (key.indexOf('3') !== -1 && key.indexOf('image') === -1) return MODEL_PRICING_RULES[9];
+    }
+    const hasPro = key.indexOf('pro') !== -1;
+    if (hasPro && key.indexOf('3') !== -1) return MODEL_PRICING_RULES[10];
+    const has25 = key.indexOf('2.5') !== -1;
+    if (has25 && hasPro) return MODEL_PRICING_RULES[11];
+    if (has25 && hasFlash) {
+      return hasLite ? MODEL_PRICING_RULES[12] : MODEL_PRICING_RULES[13];
+    }
+  }
+  if (key.indexOf('opus') !== -1) return MODEL_PRICING_RULES[14];
+  if (key.indexOf('sonnet') !== -1) return MODEL_PRICING_RULES[15];
+  return null;
+}
+
+export const DEFAULT_PRICING_BY_MODEL_ID = new Map();
+for (const id of new Set([...Object.keys(MODEL_FALLBACK_NAMES), ...Object.keys(MODEL_DISPLAY_OVERRIDES)])) {
+  const label = MODEL_DISPLAY_OVERRIDES[id] || MODEL_FALLBACK_NAMES[id] || id;
+  DEFAULT_PRICING_BY_MODEL_ID.set(id, { label, rule: findModelPricingRule(id, label) });
+}

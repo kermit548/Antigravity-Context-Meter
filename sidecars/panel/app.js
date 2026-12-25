@@ -101,14 +101,50 @@ async function apiFetch(path, options = {}) {
   return fetch(path, { ...options, headers });
 }
 
-const el = (id) => document.getElementById(id);
+const domCache = new Map();
+const el = (id) => {
+  let node = domCache.get(id);
+  if (!node) {
+    node = document.getElementById(id);
+    if (node) domCache.set(id, node);
+  }
+  return node;
+};
 
-function t(key, vars = {}) {
+const staticQsaCache = new Map();
+function qsaStatic(selector) {
+  let list = staticQsaCache.get(selector);
+  if (!list) {
+    list = Array.from(document.querySelectorAll(selector));
+    staticQsaCache.set(selector, list);
+  }
+  return list;
+}
+
+const renderMemo = {
+  staticTransKey: '',
+  panelThemeBg: '',
+  panelThemeEffective: '',
+  settingsUiKey: '',
+  convKey: '',
+  settingsQuotaKey: '',
+  breakdownKey: '',
+  stepsKey: '',
+  quotaKey: '',
+  snapScalarKey: '',
+  usageKey: '',
+  heatmapKey: '',
+  speedKey: '',
+};
+
+function t(key, vars = null) {
   const raw =
     (Object.prototype.hasOwnProperty.call(i18nMessages, key) ? i18nMessages[key] : undefined) ??
     (Object.prototype.hasOwnProperty.call(i18nFallbackMessages, key) ? i18nFallbackMessages[key] : undefined) ??
     key;
-  return String(raw).replace(/\{(\w+)\}/g, (match, name) =>
+  const s = typeof raw === 'string' ? raw : String(raw);
+  if (!vars || s.indexOf('{') === -1) return s;
+  return s.replace(/\{(\w+)\}/g, (match, name) =>
     Object.prototype.hasOwnProperty.call(vars, name) && vars[name] !== undefined && vars[name] !== null
       ? String(vars[name])
       : match
@@ -122,18 +158,24 @@ function getLocaleDisplayName(code) {
 }
 
 function applyStaticTranslations() {
-  document.documentElement.lang = t('meta.htmlLang') || 'en';
-  for (const node of document.querySelectorAll('[data-i18n]')) {
-    const key = node.getAttribute('data-i18n');
-    if (key) node.textContent = t(key);
-  }
-  for (const node of document.querySelectorAll('[data-i18n-title]')) {
-    const key = node.getAttribute('data-i18n-title');
-    if (key) node.setAttribute('title', t(key));
-  }
-  for (const node of document.querySelectorAll('[data-i18n-aria]')) {
-    const key = node.getAttribute('data-i18n-aria');
-    if (key) node.setAttribute('aria-label', t(key));
+  const transKey = `${currentEffectiveLocale}|${i18nMessages === renderMemo._msgs && i18nFallbackMessages === renderMemo._fb ? '1' : '0'}`;
+  if (transKey !== renderMemo.staticTransKey || !renderMemo._msgs) {
+    renderMemo._msgs = i18nMessages;
+    renderMemo._fb = i18nFallbackMessages;
+    renderMemo.staticTransKey = `${currentEffectiveLocale}|1`;
+    document.documentElement.lang = t('meta.htmlLang') || 'en';
+    for (const node of qsaStatic('[data-i18n]')) {
+      const key = node.getAttribute('data-i18n');
+      if (key) node.textContent = t(key);
+    }
+    for (const node of qsaStatic('[data-i18n-title]')) {
+      const key = node.getAttribute('data-i18n-title');
+      if (key) node.setAttribute('title', t(key));
+    }
+    for (const node of qsaStatic('[data-i18n-aria]')) {
+      const key = node.getAttribute('data-i18n-aria');
+      if (key) node.setAttribute('aria-label', t(key));
+    }
   }
   updateSettingsUi();
   applyOverlayButtonState(lastOverlayState);
@@ -241,6 +283,7 @@ function parseRgbColor(str) {
   return { r, g, b };
 }
 
+let lastHostThemeResult = '';
 function detectHostAppTheme() {
   if (!hostThemeProbe) {
     hostThemeProbe = document.createElement('div');
@@ -248,14 +291,21 @@ function detectHostAppTheme() {
     document.body.appendChild(hostThemeProbe);
   }
   const bg = getComputedStyle(hostThemeProbe).backgroundColor;
+  if (bg === renderMemo.panelThemeBg && lastHostThemeResult) {
+    return lastHostThemeResult;
+  }
+  renderMemo.panelThemeBg = bg;
   const rgb = parseRgbColor(bg);
   if (rgb) {
     const lum = (0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b) / 255;
-    return lum >= 0.5 ? 'light' : 'dark';
+    lastHostThemeResult = lum >= 0.5 ? 'light' : 'dark';
+    return lastHostThemeResult;
   }
   if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) {
+    lastHostThemeResult = 'light';
     return 'light';
   }
+  lastHostThemeResult = 'dark';
   return 'dark';
 }
 
@@ -264,7 +314,10 @@ function applyPanelTheme() {
   detectedHostTheme = host;
   const pref = uiThemePref?.panel || 'auto';
   const effective = pref === 'light' || pref === 'dark' ? pref : host;
-  document.documentElement.setAttribute('data-cm-theme', effective);
+  if (renderMemo.panelThemeEffective !== effective) {
+    renderMemo.panelThemeEffective = effective;
+    document.documentElement.setAttribute('data-cm-theme', effective);
+  }
   updateSettingsUi();
   if (window.sidecar?.fetch && host !== lastReportedHostTheme) {
     lastReportedHostTheme = host;
@@ -284,6 +337,11 @@ async function reportDetectedHostTheme(theme) {
 }
 
 function updateSettingsUi() {
+  const showBd = overlayOptionsPref.showContextBreakdown !== false;
+  const sKey = `${currentEffectiveLocale}|${detectedHostTheme}|${detectedAppLocale?.source || ''}|${detectedAppLocale?.locale || ''}|${uiThemePref.overlay || 'auto'}|${uiThemePref.panel || 'auto'}|${uiLocalePref || 'auto'}|${showBd}`;
+  if (renderMemo.settingsUiKey === sKey) return;
+  renderMemo.settingsUiKey = sKey;
+
   const note = el('detectedThemeNote');
   if (note) {
     const label = detectedHostTheme === 'light'
@@ -301,17 +359,16 @@ function updateSettingsUi() {
     const locName = getLocaleDisplayName(detectedAppLocale?.locale || currentEffectiveLocale);
     locNote.textContent = t('settings.detectedLocale', { locale: locName, source: srcLabel });
   }
-  for (const btn of document.querySelectorAll('#overlayThemeGroup .seg-btn')) {
+  for (const btn of qsaStatic('#overlayThemeGroup .seg-btn')) {
     btn.classList.toggle('active', btn.dataset.mode === (uiThemePref.overlay || 'auto'));
   }
-  for (const btn of document.querySelectorAll('#panelThemeGroup .seg-btn')) {
+  for (const btn of qsaStatic('#panelThemeGroup .seg-btn')) {
     btn.classList.toggle('active', btn.dataset.mode === (uiThemePref.panel || 'auto'));
   }
-  for (const btn of document.querySelectorAll('#uiLocaleGroup .seg-btn')) {
+  for (const btn of qsaStatic('#uiLocaleGroup .seg-btn')) {
     btn.classList.toggle('active', btn.dataset.locale === (uiLocalePref || 'auto'));
   }
-  const showBd = overlayOptionsPref.showContextBreakdown !== false;
-  for (const btn of document.querySelectorAll('#overlayBreakdownGroup .seg-btn')) {
+  for (const btn of qsaStatic('#overlayBreakdownGroup .seg-btn')) {
     btn.classList.toggle('active', btn.dataset.show === String(showBd));
   }
 }
@@ -426,6 +483,19 @@ function getConversationTitle(conv) {
 function renderConversations(conversations, activeId) {
   const select = el('convSelect');
   const prev = select.value;
+  let sig = `${currentEffectiveLocale}|${activeId || ''}|${conversations.length}`;
+  for (let i = 0; i < conversations.length; i++) {
+    const c = conversations[i];
+    sig += `|${c.id}:${c.title}:${c.stepCount}:${c.isUntitled ? 1 : 0}:${c.isCurrentFallback ? 1 : 0}`;
+  }
+  const target = activeId || prev || conversations[0]?.id || '';
+  if (renderMemo.convKey === sig && select.children.length === (conversations.length || 1)) {
+    if (target && conversations.some((c) => c.id === target) && select.value !== target) {
+      select.value = target;
+    }
+    return;
+  }
+  renderMemo.convKey = sig;
   select.textContent = '';
 
   if (!conversations.length) {
@@ -436,14 +506,15 @@ function renderConversations(conversations, activeId) {
     return;
   }
 
+  const frag = document.createDocumentFragment();
   for (const conv of conversations) {
     const opt = document.createElement('option');
     opt.value = conv.id;
     opt.textContent = t('conv.option', { title: getConversationTitle(conv), steps: conv.stepCount });
-    select.appendChild(opt);
+    frag.appendChild(opt);
   }
+  select.appendChild(frag);
 
-  const target = activeId || prev || conversations[0]?.id || '';
   if (target && conversations.some((c) => c.id === target)) {
     select.value = target;
   }
@@ -469,6 +540,22 @@ function renderContextBreakdown(breakdown) {
   const dynamicTokens = Number(breakdown?.dynamicTokens) || 0;
   const dynamicPct = Number(breakdown?.dynamicPct) || 0;
 
+  let bdSig = `${currentEffectiveLocale}|${baseTokens}|${basePct}|${dynamicTokens}|${dynamicPct}|${breakdown?.scaledDown ? 1 : 0}|${breakdown?.residualTokens || 0}|${[...expandedBreakdownKeys].join(',')}`;
+  for (let i = 0; i < categories.length; i++) {
+    const c = categories[i];
+    bdSig += `|${c.key}:${c.label}:${c.group}:${c.tokens}:${c.pct}:${c.estimated ? 1 : 0}:${c.unavailable ? 1 : 0}:${c.residualTokens || 0}`;
+    if (Array.isArray(c.children)) {
+      for (let j = 0; j < c.children.length; j++) {
+        const ch = c.children[j];
+        bdSig += `>${ch.key}:${ch.label}:${ch.tokens}:${ch.pct}`;
+      }
+    }
+  }
+  if (renderMemo.breakdownKey === bdSig && groupsEl.children.length === 2) {
+    return;
+  }
+  renderMemo.breakdownKey = bdSig;
+
   summaryMeta.textContent = t('ctx.breakdownSummaryMeta', { basePct, dynPct: dynamicPct });
   headEl.textContent = t('ctx.breakdownHead', {
     baseTokens: fmtCompactTokens(baseTokens),
@@ -478,6 +565,7 @@ function renderContextBreakdown(breakdown) {
   });
 
   barEl.textContent = '';
+  const barFrag = document.createDocumentFragment();
   for (const cat of categories) {
     const pct = Number(cat.pct) || 0;
     if (pct <= 0) continue;
@@ -486,8 +574,9 @@ function renderContextBreakdown(breakdown) {
     seg.style.width = `${Math.max(0.6, pct)}%`;
     seg.style.background = BREAKDOWN_COLOR_VAR[cat.key] || 'var(--cm-primary)';
     seg.title = `${getBreakdownLabel(cat)}: ${fmtInt(cat.tokens)} (${pct}%)`;
-    barEl.appendChild(seg);
+    barFrag.appendChild(seg);
   }
+  barEl.appendChild(barFrag);
 
   groupsEl.textContent = '';
   const groupDefs = [
@@ -495,6 +584,7 @@ function renderContextBreakdown(breakdown) {
     { key: 'dynamic', title: t('ctx.groupDynamicTitle'), tokens: dynamicTokens, pct: dynamicPct },
   ];
 
+  const groupsFrag = document.createDocumentFragment();
   for (const gd of groupDefs) {
     const box = document.createElement('div');
     box.className = 'ctx-bd-group';
@@ -509,7 +599,8 @@ function renderContextBreakdown(breakdown) {
     title.appendChild(tr);
     box.appendChild(title);
 
-    for (const cat of categories.filter((c) => c.group === gd.key)) {
+    for (const cat of categories) {
+      if (cat.group !== gd.key) continue;
       const hasChildren = Array.isArray(cat.children) && cat.children.length > 0;
       const isExpanded = hasChildren && expandedBreakdownKeys.has(cat.key);
 
@@ -598,12 +689,14 @@ function renderContextBreakdown(breakdown) {
           childWrap.classList.toggle('hidden', !openNow);
           const caretEl = row.querySelector('.ctx-bd-caret');
           if (caretEl) caretEl.textContent = openNow ? '▾' : '▸';
+          renderMemo.breakdownKey = '';
         });
         box.appendChild(childWrap);
       }
     }
-    groupsEl.appendChild(box);
+    groupsFrag.appendChild(box);
   }
+  groupsEl.appendChild(groupsFrag);
 
   const calNote = breakdown?.scaledDown
     ? t('ctx.footScaled')
@@ -615,6 +708,16 @@ function renderContextBreakdown(breakdown) {
 
 function renderStepsTable(steps) {
   const tbody = el('stepsTbody');
+  let sig = `${currentEffectiveLocale}|${steps.length}`;
+  for (let i = 0; i < steps.length; i++) {
+    const s = steps[i];
+    sig += `|${s.stepIndex}:${s.modelLabel}:${s.contextTokens}:${s.cacheHitPct}:${s.outputTokens}:${s.ttftSec}:${s.tps}`;
+  }
+  const expectedLen = steps.length || 1;
+  if (renderMemo.stepsKey === sig && tbody.children.length === expectedLen) {
+    return;
+  }
+  renderMemo.stepsKey = sig;
   tbody.textContent = '';
 
   if (!steps.length) {
@@ -628,6 +731,7 @@ function renderStepsTable(steps) {
     return;
   }
 
+  const frag = document.createDocumentFragment();
   for (const s of steps) {
     const tr = document.createElement('tr');
     const cells = [
@@ -644,8 +748,9 @@ function renderStepsTable(steps) {
       td.textContent = text;
       tr.appendChild(td);
     }
-    tbody.appendChild(tr);
+    frag.appendChild(tr);
   }
+  tbody.appendChild(frag);
 }
 
 async function setTrackedQuota(bucketId) {
@@ -665,19 +770,34 @@ async function setTrackedQuota(bucketId) {
 }
 
 function renderQuota(quota, quotaAgeSec, quotaCached) {
-  el('quotaPlanText').textContent = quota?.planName || t('quota.defaultPlan');
   const container = el('quotaGroups');
-  container.textContent = '';
-
   const trackedId = quota?.trackedBucketId || '';
   const tracked = quota?.tracked || null;
   const groups = quota?.groups || [];
+  const minBucket = Math.floor(Date.now() / 60000);
+  let qSig = `${currentEffectiveLocale}|${minBucket}|${quota?.planName || ''}|${trackedId}|${tracked?.isAuto ? 1 : 0}|${tracked?.groupName || ''}|${tracked?.window || ''}|${tracked?.displayName || ''}|${quotaAgeSec}|${quotaCached ? 1 : 0}|${groups.length}`;
+  for (let i = 0; i < groups.length; i++) {
+    const g = groups[i];
+    qSig += `|${g.displayName || ''}`;
+    for (const b of g.buckets || []) {
+      qSig += `:${b.bucketId || ''}:${b.window || ''}:${b.displayName || ''}:${b.remainingPct ?? ''}:${b.resetTime || ''}`;
+    }
+  }
+  if (renderMemo.quotaKey === qSig && container.children.length === (groups.length || 1)) {
+    return;
+  }
+  renderMemo.quotaKey = qSig;
+
+  el('quotaPlanText').textContent = quota?.planName || t('quota.defaultPlan');
+  container.textContent = '';
+
   if (!groups.length) {
     const empty = document.createElement('div');
     empty.className = 'muted';
     empty.textContent = t('quota.empty');
     container.appendChild(empty);
   } else {
+    const frag = document.createDocumentFragment();
     for (const g of groups) {
       const groupDiv = document.createElement('div');
       groupDiv.className = 'quota-group';
@@ -736,8 +856,9 @@ function renderQuota(quota, quotaAgeSec, quotaCached) {
         bucketDiv.appendChild(trackDiv);
         groupDiv.appendChild(bucketDiv);
       }
-      container.appendChild(groupDiv);
+      frag.appendChild(groupDiv);
     }
+    container.appendChild(frag);
   }
 
   const cacheNote = quotaCached ? t('quota.cacheAge', { sec: quotaAgeSec }) : t('quota.justUpdated');
@@ -756,8 +877,21 @@ function renderQuota(quota, quotaAgeSec, quotaCached) {
 function renderSettingsQuotaSelect(quota) {
   const sel = el('settingsQuotaSelect');
   if (!sel || document.activeElement === sel) return;
+  let sig = `${currentEffectiveLocale}|${quota?.tightestRemainingPct ?? ''}|${quota?.trackedBucketId || ''}`;
+  for (const g of quota?.groups || []) {
+    sig += `|${g.displayName || ''}`;
+    for (const b of g.buckets || []) {
+      if (!b.bucketId) continue;
+      sig += `:${b.bucketId}:${b.window || ''}:${b.displayName || ''}:${b.remainingPct ?? ''}`;
+    }
+  }
+  if (renderMemo.settingsQuotaKey === sig && sel.children.length > 0) {
+    return;
+  }
+  renderMemo.settingsQuotaKey = sig;
   sel.textContent = '';
 
+  const frag = document.createDocumentFragment();
   const autoPct =
     quota?.tightestRemainingPct !== null && quota?.tightestRemainingPct !== undefined
       ? ` (${quota.tightestRemainingPct}%)`
@@ -765,7 +899,7 @@ function renderSettingsQuotaSelect(quota) {
   const autoOpt = document.createElement('option');
   autoOpt.value = '';
   autoOpt.textContent = t('settings.quotaAutoOption', { pct: autoPct });
-  sel.appendChild(autoOpt);
+  frag.appendChild(autoOpt);
 
   for (const g of quota?.groups || []) {
     const gName = g.displayName || t('quota.defaultGroup');
@@ -777,9 +911,10 @@ function renderSettingsQuotaSelect(quota) {
       const opt = document.createElement('option');
       opt.value = b.bucketId;
       opt.textContent = `${gName} · ${winLabel}${pctLabel}`;
-      sel.appendChild(opt);
+      frag.appendChild(opt);
     }
   }
+  sel.appendChild(frag);
   sel.value = quota?.trackedBucketId || '';
 }
 
@@ -793,60 +928,62 @@ function renderSnapshot(snap) {
   const quota = snap.quota || {};
 
   const pct = Math.max(0, Math.min(100, Number(latest.contextPct) || 0));
-  const offset = RING_CIRCUMFERENCE * (1 - pct / 100);
-  const ringFg = el('capsuleRingFg');
-  ringFg.style.strokeDashoffset = offset.toFixed(2);
-  ringFg.className = `ring-fg ${latest.statusLevel || 'safe'}`;
+  const scalarKey = `${currentEffectiveLocale}|${pct}|${latest.statusLevel || 'safe'}|${latest.contextTokens}|${latest.compactLimit || ''}|${latest.budgetTokens}|${latest.maxTokens || ''}|${latest.inputTokens}|${latest.cacheReadTokens}|${latest.cacheHitPct ?? 0}|${totals.stepCount || 0}|${latest.tps ?? ''}|${latest.ttftSec ?? ''}|${totals.avgTps ?? ''}|${totals.totalTokens || 0}|${totals.uncachedInput || 0}|${totals.cacheRead || 0}|${totals.thinking || 0}|${totals.output || 0}`;
+  if (renderMemo.snapScalarKey !== scalarKey) {
+    renderMemo.snapScalarKey = scalarKey;
+    const offset = RING_CIRCUMFERENCE * (1 - pct / 100);
+    const ringFg = el('capsuleRingFg');
+    ringFg.style.strokeDashoffset = offset.toFixed(2);
+    ringFg.className = `ring-fg ${latest.statusLevel || 'safe'}`;
 
-  el('capsuleCtxPct').textContent = `${Math.round(pct)}%`;
+    el('capsuleCtxPct').textContent = `${Math.round(pct)}%`;
+
+    const statusText =
+      latest.statusLevel === 'danger'
+        ? t('ctx.statusDanger')
+        : latest.statusLevel === 'warn'
+          ? t('ctx.statusWarn')
+          : t('ctx.statusSafe');
+    const pill = el('ctxStatusPill');
+    pill.textContent = statusText;
+    pill.className = `status-pill ${latest.statusLevel || 'safe'}`;
+
+    el('ctxUsedText').textContent = fmtInt(latest.contextTokens);
+    const compactNote = latest.compactLimit
+      ? t('ctx.budgetCompact', { limit: fmtInt(latest.compactLimit) })
+      : t('ctx.budgetPlain', { limit: fmtInt(latest.budgetTokens) });
+    const maxNote = latest.maxTokens ? t('ctx.maxLimitSuffix', { max: fmtInt(latest.maxTokens) }) : '';
+    el('ctxBudgetText').textContent = `${compactNote}${maxNote}`;
+
+    const ctxFill = el('ctxProgressFill');
+    ctxFill.style.width = `${pct}%`;
+    ctxFill.className = `progress-fill ${latest.statusLevel || 'safe'}`;
+
+    el('ctxUncached').textContent = fmtInt(latest.inputTokens);
+    el('ctxCacheRead').textContent = fmtInt(latest.cacheReadTokens);
+    el('ctxCacheRate').textContent = `${latest.cacheHitPct ?? 0}%`;
+
+    const totalCtx = (latest.inputTokens || 0) + (latest.cacheReadTokens || 0);
+    const uncachedPct = totalCtx > 0 ? ((latest.inputTokens || 0) / totalCtx) * 100 : 0;
+    const cachedPct = totalCtx > 0 ? ((latest.cacheReadTokens || 0) / totalCtx) * 100 : 0;
+    el('splitUncachedBar').style.width = `${uncachedPct.toFixed(1)}%`;
+    el('splitCachedBar').style.width = `${cachedPct.toFixed(1)}%`;
+
+    el('sessionStepCount').textContent = t('speedKpi.rounds', { count: totals.stepCount || 0 });
+    el('kpiLatestTps').textContent = latest.tps !== null ? `${latest.tps} tok/s` : '--';
+    el('kpiLatestTtft').textContent = latest.ttftSec !== null ? `${latest.ttftSec} s` : '--';
+    el('kpiAvgTps').textContent = totals.avgTps !== null ? `${totals.avgTps} tok/s` : '--';
+    el('kpiTotalTokens').textContent = fmtCompactTokens(totals.totalTokens || 0);
+
+    el('sumUncached').textContent = fmtCompactTokens(totals.uncachedInput || 0);
+    el('sumCache').textContent = fmtCompactTokens(totals.cacheRead || 0);
+    el('sumThinking').textContent = fmtCompactTokens(totals.thinking || 0);
+    el('sumOutput').textContent = fmtCompactTokens(totals.output || 0);
+  }
 
   renderConversations(snap.conversations || [], snap.activeConversation?.id || selectedConversationId);
   renderSettingsQuotaSelect(quota);
-
-  const statusText =
-    latest.statusLevel === 'danger'
-      ? t('ctx.statusDanger')
-      : latest.statusLevel === 'warn'
-        ? t('ctx.statusWarn')
-        : t('ctx.statusSafe');
-  const pill = el('ctxStatusPill');
-  pill.textContent = statusText;
-  pill.className = `status-pill ${latest.statusLevel || 'safe'}`;
-
-  el('ctxUsedText').textContent = fmtInt(latest.contextTokens);
-  const compactNote = latest.compactLimit
-    ? t('ctx.budgetCompact', { limit: fmtInt(latest.compactLimit) })
-    : t('ctx.budgetPlain', { limit: fmtInt(latest.budgetTokens) });
-  const maxNote = latest.maxTokens ? t('ctx.maxLimitSuffix', { max: fmtInt(latest.maxTokens) }) : '';
-  el('ctxBudgetText').textContent = `${compactNote}${maxNote}`;
-
-  const ctxFill = el('ctxProgressFill');
-  ctxFill.style.width = `${pct}%`;
-  ctxFill.className = `progress-fill ${latest.statusLevel || 'safe'}`;
-
-  el('ctxUncached').textContent = fmtInt(latest.inputTokens);
-  el('ctxCacheRead').textContent = fmtInt(latest.cacheReadTokens);
-  el('ctxCacheRate').textContent = `${latest.cacheHitPct ?? 0}%`;
-
-  const totalCtx = (latest.inputTokens || 0) + (latest.cacheReadTokens || 0);
-  const uncachedPct = totalCtx > 0 ? ((latest.inputTokens || 0) / totalCtx) * 100 : 0;
-  const cachedPct = totalCtx > 0 ? ((latest.cacheReadTokens || 0) / totalCtx) * 100 : 0;
-  el('splitUncachedBar').style.width = `${uncachedPct.toFixed(1)}%`;
-  el('splitCachedBar').style.width = `${cachedPct.toFixed(1)}%`;
-
   renderContextBreakdown(snap.telemetry?.contextBreakdown);
-
-  el('sessionStepCount').textContent = t('speedKpi.rounds', { count: totals.stepCount || 0 });
-  el('kpiLatestTps').textContent = latest.tps !== null ? `${latest.tps} tok/s` : '--';
-  el('kpiLatestTtft').textContent = latest.ttftSec !== null ? `${latest.ttftSec} s` : '--';
-  el('kpiAvgTps').textContent = totals.avgTps !== null ? `${totals.avgTps} tok/s` : '--';
-  el('kpiTotalTokens').textContent = fmtCompactTokens(totals.totalTokens || 0);
-
-  el('sumUncached').textContent = fmtCompactTokens(totals.uncachedInput || 0);
-  el('sumCache').textContent = fmtCompactTokens(totals.cacheRead || 0);
-  el('sumThinking').textContent = fmtCompactTokens(totals.thinking || 0);
-  el('sumOutput').textContent = fmtCompactTokens(totals.output || 0);
-
   renderStepsTable(snap.telemetry?.recentSteps || []);
   renderQuota(quota, snap.quotaAgeSec ?? 0, Boolean(snap.quotaCached));
 }
@@ -886,6 +1023,20 @@ function renderUsageDistribution(data) {
   const listEl = el('usageDistList');
   const footEl = el('usageDistFoot');
   const badgeEl = el('usageTotalBadge');
+  const models = Array.isArray(data?.models) ? data.models : [];
+
+  let uSig = `${currentEffectiveLocale}|${data?.totalTokens || 0}|${data?.estimatedCostUsd ?? ''}|${data?.totalCalls || 0}|${data?.conversationCount || 0}|${data?.skippedConversations || 0}|${models.length}`;
+  for (let i = 0; i < models.length; i++) {
+    const m = models[i];
+    uSig += `|${m.modelId || ''}:${m.modelLabel || ''}:${m.totalTokens}:${m.sharePct ?? 0}:${m.estimatedCostUsd ?? ''}:${m.inputTokens}:${m.cacheReadTokens}:${m.outputTokens}:${m.calls}`;
+  }
+  const expectedLen = models.length || 1;
+  if (renderMemo.usageKey === uSig && listEl.children.length === expectedLen) {
+    renderUsageHeatmap(data);
+    return;
+  }
+  renderMemo.usageKey = uSig;
+
   listEl.textContent = '';
 
   const totalText = fmtCompactTokens(data?.totalTokens || 0);
@@ -897,13 +1048,13 @@ function renderUsageDistribution(data) {
     ? t('usage.totalWithUsd', { total: totalText, usd: totalUsdStr })
     : t('usage.totalPlain', { total: totalText });
 
-  const models = Array.isArray(data?.models) ? data.models : [];
   if (!models.length) {
     const empty = document.createElement('div');
     empty.className = 'muted';
     empty.textContent = t('usage.empty');
     listEl.appendChild(empty);
   } else {
+    const frag = document.createDocumentFragment();
     models.forEach((m, idx) => {
       const color = MODEL_COLORS[idx % MODEL_COLORS.length];
       const item = document.createElement('div');
@@ -995,8 +1146,9 @@ function renderUsageDistribution(data) {
       item.appendChild(head);
       item.appendChild(track);
       item.appendChild(sub);
-      listEl.appendChild(item);
+      frag.appendChild(item);
     });
+    listEl.appendChild(frag);
   }
 
   const usdNote = totalUsdStr ? t('usage.footUsd', { usd: totalUsdStr }) : '';
@@ -1038,9 +1190,12 @@ function formatHeatmapValue(metric, cell) {
 function renderUsageHeatmap(data) {
   const container = el('usageHeatmapContainer');
   if (!container) return;
-  container.textContent = '';
 
   if (!data?.hasEnoughPeriod || !data?.heatmap?.matrix) {
+    const emptySig = `${currentEffectiveLocale}|empty`;
+    if (renderMemo.heatmapKey === emptySig && container.children.length === 1) return;
+    renderMemo.heatmapKey = emptySig;
+    container.textContent = '';
     const empty = document.createElement('div');
     empty.className = 'heatmap-empty';
     empty.textContent = t('heatmap.empty');
@@ -1051,6 +1206,19 @@ function renderUsageHeatmap(data) {
   const hm = data.heatmap;
   const metric = selectedHeatmapMetric;
   const range = hm.ranges?.[metric] || { min: 0, max: 0 };
+  let hmSig = `${currentEffectiveLocale}|${metric}|${range.min}|${range.max}`;
+  for (let d = 0; d < 7; d++) {
+    const row = hm.matrix[d] || [];
+    for (let s = 0; s < 12; s++) {
+      const cell = row[s];
+      hmSig += cell ? `:${cell.tokens},${cell.calls},${cell.medianTtftSec}` : ':0';
+    }
+  }
+  if (renderMemo.heatmapKey === hmSig && container.children.length === 3) {
+    return;
+  }
+  renderMemo.heatmapKey = hmSig;
+  container.textContent = '';
 
   const head = document.createElement('div');
   head.className = 'heatmap-head';
@@ -1092,15 +1260,16 @@ function renderUsageHeatmap(data) {
       });
       btn.title = labelText;
       btn.setAttribute('aria-label', labelText);
-      const showReadout = () => {
-        readout.textContent = labelText;
-      };
-      btn.addEventListener('mouseenter', showReadout);
-      btn.addEventListener('focus', showReadout);
       rowDiv.appendChild(btn);
     }
     wrap.appendChild(rowDiv);
   }
+  const showReadout = (e) => {
+    const target = e.target;
+    if (target && target.title) readout.textContent = target.title;
+  };
+  wrap.addEventListener('mouseover', showReadout);
+  wrap.addEventListener('focusin', showReadout);
 
   const axisX = document.createElement('div');
   axisX.className = 'heatmap-axis-x';
@@ -1232,13 +1401,52 @@ function formatTierLabel(tierObj) {
 
 function renderSpeedAnalysis(data) {
   lastSpeedData = data;
-  el('speedSampleBadge').textContent = t('speed.samplesBadge', { count: fmtInt(data?.totalSamples || 0) });
-
   const filterBar = el('speedFilterBar');
   const filterLabel = el('speedFilterLabel');
   const filterSelect = el('speedFilterSelect');
   const baselineBox = el('speedBaselineBox');
   const listEl = el('speedList');
+
+  let spdSig = `${currentEffectiveLocale}|${selectedSpeedView}|${data?.totalSamples || 0}`;
+  if (selectedSpeedView === 'byDate') {
+    const models = data?.byDate?.availableModels || [];
+    const selectedId = data?.byDate?.selectedModelId || '';
+    const vs = data?.byDate?.todayVsBaseline;
+    const base = data?.byDate?.baseline;
+    const rows = data?.byDate?.rows || [];
+    spdSig += `|${selectedId}|${models.map((m) => `${m.modelId}:${m.modelLabel}:${m.sampleCount}`).join(',')}|${base?.sampleCount || 0}:${vs?.todaySampleCount ?? ''}:${vs?.baselineSampleCount ?? ''}:${vs?.ttftDeltaPct ?? ''}:${vs?.tpsDeltaPct ?? ''}:${vs?.totalDeltaPct ?? ''}`;
+    for (const r of rows) {
+      spdSig += `|${r.mmdd}:${r.hhmm}:${r.isHourly ? 1 : 0}:${r.dayTag}:${r.label}:${r.isInsufficient ? 1 : 0}:${r.sampleCount}:${r.medianTtftSec}:${r.medianTps}:${r.medianTotalSec}:${r.medianOutputTokens}:${r.medianThinkingTokens}`;
+    }
+    if (renderMemo.speedKey === spdSig && listEl.children.length === (rows.length || 1)) {
+      return;
+    }
+  } else if (selectedSpeedView === 'byRoute') {
+    const routes = data?.byRoute || [];
+    for (const r of routes) {
+      spdSig += `|${r.modelId}:${r.modelLabel}:${r.shortModelId}:${r.isInsufficient ? 1 : 0}:${r.sampleCount}:${r.medianTtftSec}:${r.medianTps}:${r.medianTotalSec}:${r.medianOutputTokens}:${r.medianThinkingTokens}`;
+    }
+    if (renderMemo.speedKey === spdSig && listEl.children.length === (routes.length || 1)) {
+      return;
+    }
+  } else {
+    const families = data?.byThinkingTier?.availableFamilies || [];
+    const famSel = (!selectedSpeedFamily || !families.some((f) => f.family === selectedSpeedFamily))
+      ? (families[0]?.family || '')
+      : selectedSpeedFamily;
+    const group = (data?.byThinkingTier?.groups || []).find((g) => g.family === famSel);
+    const tiers = group?.tiers || [];
+    spdSig += `|${famSel}|${families.map((f) => `${f.family}:${f.sampleCount}`).join(',')}`;
+    for (const tierObj of tiers) {
+      spdSig += `|${tierObj.tierKey}:${tierObj.tier}:${tierObj.isInsufficient ? 1 : 0}:${tierObj.sampleCount}:${tierObj.medianTotalSec}:${tierObj.medianTtftSec}:${tierObj.medianTps}:${tierObj.medianThinkingTokens}:${tierObj.medianOutputTokens}`;
+    }
+    if (renderMemo.speedKey === spdSig && listEl.children.length === (tiers.length || 1)) {
+      return;
+    }
+  }
+  renderMemo.speedKey = spdSig;
+
+  el('speedSampleBadge').textContent = t('speed.samplesBadge', { count: fmtInt(data?.totalSamples || 0) });
   listEl.textContent = '';
 
   if (selectedSpeedView === 'byDate') {
@@ -1249,18 +1457,21 @@ function renderSpeedAnalysis(data) {
     selectedSpeedModelId = selectedId;
 
     filterSelect.textContent = '';
+    const selFrag = document.createDocumentFragment();
     if (!models.length) {
       const opt = document.createElement('option');
       opt.value = '';
       opt.textContent = t('speed.noModels');
-      filterSelect.appendChild(opt);
+      selFrag.appendChild(opt);
+      filterSelect.appendChild(selFrag);
     } else {
       for (const m of models) {
         const opt = document.createElement('option');
         opt.value = m.modelId;
         opt.textContent = t('speed.modelOption', { label: m.modelLabel, count: m.sampleCount });
-        filterSelect.appendChild(opt);
+        selFrag.appendChild(opt);
       }
+      filterSelect.appendChild(selFrag);
       filterSelect.value = selectedId;
     }
 
@@ -1295,6 +1506,7 @@ function renderSpeedAnalysis(data) {
       return;
     }
 
+    const frag = document.createDocumentFragment();
     for (const r of rows) {
       const item = document.createElement('div');
       item.className = 'speed-item';
@@ -1331,8 +1543,9 @@ function renderSpeedAnalysis(data) {
       item.appendChild(head);
       item.appendChild(grid);
       item.appendChild(sub);
-      listEl.appendChild(item);
+      frag.appendChild(item);
     }
+    listEl.appendChild(frag);
     return;
   }
 
@@ -1348,6 +1561,7 @@ function renderSpeedAnalysis(data) {
       listEl.appendChild(empty);
       return;
     }
+    const frag = document.createDocumentFragment();
     for (const r of routes) {
       const item = document.createElement('div');
       item.className = 'speed-item';
@@ -1390,8 +1604,9 @@ function renderSpeedAnalysis(data) {
       item.appendChild(head);
       item.appendChild(grid);
       item.appendChild(sub);
-      listEl.appendChild(item);
+      frag.appendChild(item);
     }
+    listEl.appendChild(frag);
     return;
   }
 
@@ -1403,18 +1618,21 @@ function renderSpeedAnalysis(data) {
   }
 
   filterSelect.textContent = '';
+  const selFrag = document.createDocumentFragment();
   if (!families.length) {
     const opt = document.createElement('option');
     opt.value = '';
     opt.textContent = t('speed.noFamilies');
-    filterSelect.appendChild(opt);
+    selFrag.appendChild(opt);
+    filterSelect.appendChild(selFrag);
   } else {
     for (const f of families) {
       const opt = document.createElement('option');
       opt.value = f.family;
       opt.textContent = t('speed.modelOption', { label: f.family, count: f.sampleCount });
-      filterSelect.appendChild(opt);
+      selFrag.appendChild(opt);
     }
+    filterSelect.appendChild(selFrag);
     filterSelect.value = selectedSpeedFamily;
   }
 
@@ -1428,6 +1646,7 @@ function renderSpeedAnalysis(data) {
     return;
   }
 
+  const frag = document.createDocumentFragment();
   for (const tierObj of tiers) {
     const item = document.createElement('div');
     item.className = 'speed-item';
@@ -1464,8 +1683,9 @@ function renderSpeedAnalysis(data) {
     item.appendChild(head);
     item.appendChild(grid);
     item.appendChild(sub);
-    listEl.appendChild(item);
+    frag.appendChild(item);
   }
+  listEl.appendChild(frag);
 }
 
 async function fetchSpeedAnalysis(force = false) {

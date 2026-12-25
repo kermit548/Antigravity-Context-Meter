@@ -3,7 +3,7 @@
  * Zero external dependencies, zero OAuth extraction, zero cloudcode-pa calls.
  */
 
-import { MODEL_DISPLAY_OVERRIDES, MODEL_FALLBACK_NAMES, MODEL_PRICING_RULES } from '../raw.js';
+import { DEFAULT_PRICING_BY_MODEL_ID, MODEL_DISPLAY_OVERRIDES, MODEL_FALLBACK_NAMES, MODEL_PRICING_RULES, findModelPricingRule } from '../raw.js';
 
 export const ALLOWED_LS_METHODS = Object.freeze(
   new Set([
@@ -156,14 +156,28 @@ function resolveModelDisplayName(modelId, modelCatalog = {}) {
   );
 }
 
+const BASE_FALLBACK_CATALOG = Object.create(null);
+for (const [modelId, displayName] of Object.entries(MODEL_FALLBACK_NAMES)) {
+  BASE_FALLBACK_CATALOG[modelId] = Object.freeze({
+    modelId,
+    displayName,
+    maxTokens: null,
+    compactLimit: null,
+    remainingFraction: null,
+    resetTime: null,
+  });
+}
+
 /**
  * Builds a model catalog keyed by model enum ID from GetAvailableModels and optional GetUserStatus.
  */
 export function parseModelsCatalog(availableModelsRes, userStatusRes = null) {
-  const catalog = {};
+  const catalog = Object.assign({}, BASE_FALLBACK_CATALOG);
   const modelsMap = availableModelsRes?.response?.models || availableModelsRes?.models || {};
 
-  for (const [key, item] of Object.entries(modelsMap)) {
+  for (const key in modelsMap) {
+    if (!Object.prototype.hasOwnProperty.call(modelsMap, key)) continue;
+    const item = modelsMap[key];
     if (!item || typeof item !== 'object') continue;
     const modelId = String(item.model || key || '').trim();
     if (!modelId) continue;
@@ -199,33 +213,24 @@ export function parseModelsCatalog(availableModelsRes, userStatusRes = null) {
   const clientConfigs =
     userStatusRes?.userStatus?.cascadeModelConfigData?.clientModelConfigs ||
     userStatusRes?.cascadeModelConfigData?.clientModelConfigs ||
-    [];
-  for (const cfg of clientConfigs) {
-    const modelId = String(cfg?.modelOrAlias?.model || '').trim();
-    if (!modelId || catalog[modelId]) continue;
-    catalog[modelId] = {
-      modelId,
-      displayName: MODEL_DISPLAY_OVERRIDES[modelId] || String(cfg.label || modelId),
-      maxTokens: null,
-      compactLimit: null,
-      remainingFraction: Number.isFinite(cfg?.quotaInfo?.remainingFraction)
-        ? cfg.quotaInfo.remainingFraction
-        : null,
-      resetTime: cfg?.quotaInfo?.resetTime || null,
-    };
-  }
-
-  // Fallback for removed/retired models no longer returned by live RPCs
-  for (const [modelId, displayName] of Object.entries(MODEL_FALLBACK_NAMES)) {
-    if (catalog[modelId]) continue;
-    catalog[modelId] = {
-      modelId,
-      displayName,
-      maxTokens: null,
-      compactLimit: null,
-      remainingFraction: null,
-      resetTime: null,
-    };
+    null;
+  if (Array.isArray(clientConfigs) && clientConfigs.length > 0) {
+    for (let i = 0; i < clientConfigs.length; i++) {
+      const cfg = clientConfigs[i];
+      const modelId = String(cfg?.modelOrAlias?.model || '').trim();
+      if (!modelId) continue;
+      if (Object.prototype.hasOwnProperty.call(catalog, modelId) && catalog[modelId] !== BASE_FALLBACK_CATALOG[modelId]) continue;
+      catalog[modelId] = {
+        modelId,
+        displayName: MODEL_DISPLAY_OVERRIDES[modelId] || String(cfg.label || modelId),
+        maxTokens: null,
+        compactLimit: null,
+        remainingFraction: Number.isFinite(cfg?.quotaInfo?.remainingFraction)
+          ? cfg.quotaInfo.remainingFraction
+          : null,
+        resetTime: cfg?.quotaInfo?.resetTime || null,
+      };
+    }
   }
 
   return catalog;
@@ -335,13 +340,58 @@ export function resolveTrackedQuota(quota, trackedBucketId = '') {
   };
 }
 
-function diffSeconds(startIso, endIso) {
-  const startMs = Date.parse(startIso);
-  const endMs = Date.parse(endIso);
-  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) {
-    return null;
+const CUM_DAYS = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+const MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+function fastIsoMs(str) {
+  if (typeof str !== 'string') return NaN;
+  const len = str.length;
+  if (
+    (len === 20 || len === 24) &&
+    str.charCodeAt(4) === 45 &&
+    str.charCodeAt(7) === 45 &&
+    str.charCodeAt(10) === 84 &&
+    str.charCodeAt(13) === 58 &&
+    str.charCodeAt(16) === 58 &&
+    str.charCodeAt(len - 1) === 90
+  ) {
+    const c0 = str.charCodeAt(0) - 48, c1 = str.charCodeAt(1) - 48, c2 = str.charCodeAt(2) - 48, c3 = str.charCodeAt(3) - 48;
+    const c5 = str.charCodeAt(5) - 48, c6 = str.charCodeAt(6) - 48;
+    const c8 = str.charCodeAt(8) - 48, c9 = str.charCodeAt(9) - 48;
+    const c11 = str.charCodeAt(11) - 48, c12 = str.charCodeAt(12) - 48;
+    const c14 = str.charCodeAt(14) - 48, c15 = str.charCodeAt(15) - 48;
+    const c17 = str.charCodeAt(17) - 48, c18 = str.charCodeAt(18) - 48;
+    if (
+      (c0 | c1 | c2 | c3 | c5 | c6 | c8 | c9 | c11 | c12 | c14 | c15 | c17 | c18) >= 0 &&
+      c0 <= 9 && c1 <= 9 && c2 <= 9 && c3 <= 9 && c5 <= 9 && c6 <= 9 && c8 <= 9 && c9 <= 9 &&
+      c11 <= 9 && c12 <= 9 && c14 <= 9 && c15 <= 9 && c17 <= 9 && c18 <= 9
+    ) {
+      const y = c0 * 1000 + c1 * 100 + c2 * 10 + c3;
+      const m = c5 * 10 + c6;
+      const d = c8 * 10 + c9;
+      const hh = c11 * 10 + c12;
+      const mm = c14 * 10 + c15;
+      const ss = c17 * 10 + c18;
+      let ms = 0;
+      if (len === 24) {
+        if (str.charCodeAt(19) !== 46) return Date.parse(str);
+        const m0 = str.charCodeAt(20) - 48, m1 = str.charCodeAt(21) - 48, m2 = str.charCodeAt(22) - 48;
+        if ((m0 | m1 | m2) < 0 || m0 > 9 || m1 > 9 || m2 > 9) return Date.parse(str);
+        ms = m0 * 100 + m1 * 10 + m2;
+      }
+      if (y >= 1970 && m >= 1 && m <= 12 && hh <= 23 && mm <= 59 && ss <= 59) {
+        const isLeap = y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0) ? 1 : 0;
+        const maxD = MONTH_DAYS[m - 1] + (m === 2 ? isLeap : 0);
+        if (d >= 1 && d <= maxD) {
+          const ym1 = y - 1;
+          const leaps = ((ym1 / 4) | 0) - ((ym1 / 100) | 0) + ((ym1 / 400) | 0) - 477;
+          const days = (y - 1970) * 365 + leaps + CUM_DAYS[m - 1] + (m > 2 ? isLeap : 0) + (d - 1);
+          return days * 86_400_000 + hh * 3_600_000 + mm * 60_000 + ss * 1000 + ms;
+        }
+      }
+    }
   }
-  return (endMs - startMs) / 1000;
+  return Date.parse(str);
 }
 
 export function getContextStatusLevel(contextTokens) {
@@ -352,7 +402,7 @@ export function getContextStatusLevel(contextTokens) {
 
 export function parsePlannerStepMetrics(step, index, modelCatalog = {}) {
   if (step?.type !== 'CORTEX_STEP_TYPE_PLANNER_RESPONSE') return null;
-  const meta = step?.metadata;
+  const meta = step.metadata;
   const usage = meta?.modelUsage;
   if (!usage || typeof usage !== 'object') return null;
 
@@ -365,14 +415,27 @@ export function parsePlannerStepMetrics(step, index, modelCatalog = {}) {
   const cacheHitPct =
     contextTokens > 0 ? Math.round((cacheReadTokens / contextTokens) * 1000) / 10 : 0;
 
-  const ttftRaw = diffSeconds(meta.createdAt, meta.viewableAt);
+  const createdMs = meta.createdAt ? fastIsoMs(meta.createdAt) : NaN;
+  const viewableMs = meta.viewableAt ? fastIsoMs(meta.viewableAt) : NaN;
+  const finishedMs = meta.finishedGeneratingAt ? fastIsoMs(meta.finishedGeneratingAt) : NaN;
+
+  const ttftRaw =
+    Number.isFinite(createdMs) && Number.isFinite(viewableMs) && viewableMs >= createdMs
+      ? (viewableMs - createdMs) / 1000
+      : null;
   const ttftMs = ttftRaw !== null ? Math.round(ttftRaw * 1000) : null;
   const ttftSec = ttftRaw !== null ? Math.round(ttftRaw * 100) / 100 : null;
-  const totalRaw = diffSeconds(meta.createdAt, meta.finishedGeneratingAt);
+  const totalRaw =
+    Number.isFinite(createdMs) && Number.isFinite(finishedMs) && finishedMs >= createdMs
+      ? (finishedMs - createdMs) / 1000
+      : null;
   const totalDurationMs = totalRaw !== null ? Math.round(totalRaw * 1000) : null;
   const totalDurationSec = totalRaw !== null ? Math.round(totalRaw * 100) / 100 : null;
-  const genAnchor = meta.viewableAt || meta.createdAt;
-  const genSecRaw = diffSeconds(genAnchor, meta.finishedGeneratingAt);
+  const genAnchorMs = meta.viewableAt ? viewableMs : createdMs;
+  const genSecRaw =
+    Number.isFinite(genAnchorMs) && Number.isFinite(finishedMs) && finishedMs >= genAnchorMs
+      ? (finishedMs - genAnchorMs) / 1000
+      : null;
   const genSec = genSecRaw !== null ? Math.round(genSecRaw * 100) / 100 : null;
   const tps =
     outputTokens > 0 && genSecRaw !== null && genSecRaw >= 0.05
@@ -385,7 +448,7 @@ export function parsePlannerStepMetrics(step, index, modelCatalog = {}) {
   return {
     stepIndex: index,
     createdAt: meta.createdAt || null,
-    ts: Date.parse(meta.createdAt || ''),
+    ts: createdMs,
     modelId,
     modelLabel,
     inputTokens,
@@ -408,120 +471,136 @@ export function parsePlannerStepMetrics(step, index, modelCatalog = {}) {
 export function estimateTextTokens(text) {
   if (text === null || text === undefined) return 0;
   const str = typeof text === 'string' ? text : JSON.stringify(text);
-  if (!str) return 0;
+  const len = str.length;
+  if (len === 0) return 0;
   let cjkCount = 0;
-  let otherCount = 0;
-  for (let i = 0; i < str.length; i++) {
-    if (CJK_CHAR_RE.test(str[i])) {
-      cjkCount += 1;
-    } else {
-      otherCount += 1;
+  let i = 0;
+  const limit = len - 3;
+  for (; i < limit; i += 4) {
+    const c0 = str.charCodeAt(i);
+    const c1 = str.charCodeAt(i + 1);
+    const c2 = str.charCodeAt(i + 2);
+    const c3 = str.charCodeAt(i + 3);
+    if ((c0 | c1 | c2 | c3) >= 0x3000) {
+      if (c0 >= 0x3000 && ((c0 >= 0x4e00 && c0 <= 0x9fff) || c0 <= 0x30ff || (c0 >= 0x3400 && c0 <= 0x4dbf) || (c0 >= 0xf900 && c0 <= 0xfaff) || (c0 >= 0xff00 && c0 <= 0xffef))) cjkCount += 1;
+      if (c1 >= 0x3000 && ((c1 >= 0x4e00 && c1 <= 0x9fff) || c1 <= 0x30ff || (c1 >= 0x3400 && c1 <= 0x4dbf) || (c1 >= 0xf900 && c1 <= 0xfaff) || (c1 >= 0xff00 && c1 <= 0xffef))) cjkCount += 1;
+      if (c2 >= 0x3000 && ((c2 >= 0x4e00 && c2 <= 0x9fff) || c2 <= 0x30ff || (c2 >= 0x3400 && c2 <= 0x4dbf) || (c2 >= 0xf900 && c2 <= 0xfaff) || (c2 >= 0xff00 && c2 <= 0xffef))) cjkCount += 1;
+      if (c3 >= 0x3000 && ((c3 >= 0x4e00 && c3 <= 0x9fff) || c3 <= 0x30ff || (c3 >= 0x3400 && c3 <= 0x4dbf) || (c3 >= 0xf900 && c3 <= 0xfaff) || (c3 >= 0xff00 && c3 <= 0xffef))) cjkCount += 1;
     }
   }
+  for (; i < len; i++) {
+    const c = str.charCodeAt(i);
+    if (c >= 0x3000 && ((c >= 0x4e00 && c <= 0x9fff) || c <= 0x30ff || (c >= 0x3400 && c <= 0x4dbf) || (c >= 0xf900 && c <= 0xfaff) || (c >= 0xff00 && c <= 0xffef))) cjkCount += 1;
+  }
+  const otherCount = len - cjkCount;
   return Math.ceil(cjkCount * 0.7 + otherCount / 3.5);
 }
 
 function classifyChatStepBucket(step, fallbackLabel = '') {
-  const stepType = String(step?.type || '').toUpperCase();
-  const upperLabel = String(fallbackLabel || '').toUpperCase();
-  const toolName = String(step?.metadata?.toolCall?.name || '').trim().toLowerCase();
-
-  if (stepType === 'CORTEX_STEP_TYPE_CHECKPOINT' || upperLabel.includes('CHECKPOINT')) {
-    return { key: 'compactionSummary', childKey: '' };
-  }
-  if (stepType === 'CORTEX_STEP_TYPE_USER_INPUT' || upperLabel.includes('USER_INPUT')) {
-    return { key: 'userMessages', childKey: '' };
-  }
-  if (stepType === 'CORTEX_STEP_TYPE_PLANNER_RESPONSE' || upperLabel.includes('PLANNER_RESPONSE')) {
-    return { key: 'assistantReplies', childKey: '' };
-  }
+  const rawType = step?.type;
+  const stepType = typeof rawType === 'string' ? rawType : '';
+  if (stepType === 'CORTEX_STEP_TYPE_CHECKPOINT') return 4;
+  if (stepType === 'CORTEX_STEP_TYPE_USER_INPUT') return 5;
+  if (stepType === 'CORTEX_STEP_TYPE_PLANNER_RESPONSE') return 6;
   if (
     stepType === 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE' ||
     stepType === 'CORTEX_STEP_TYPE_EPHEMERAL_MESSAGE' ||
     stepType === 'CORTEX_STEP_TYPE_INVOKE_SUBAGENT' ||
-    stepType === 'CORTEX_STEP_TYPE_ERROR_MESSAGE' ||
-    upperLabel.includes('SYSTEM_MESSAGE') ||
-    upperLabel.includes('EPHEMERAL_MESSAGE') ||
-    upperLabel.includes('INVOKE_SUBAGENT') ||
-    upperLabel.includes('ERROR_MESSAGE')
+    stepType === 'CORTEX_STEP_TYPE_ERROR_MESSAGE'
   ) {
-    return { key: 'subagentAndNotices', childKey: '' };
+    return 9;
   }
-  if (stepType === 'CORTEX_STEP_TYPE_VIEW_FILE' || upperLabel.includes('VIEW_FILE')) {
-    const uri = String(step?.viewFile?.absolutePathUri || '');
-    if (step?.viewFile?.isSkillFile || /SKILL\.md$/i.test(uri)) {
-      return { key: 'skills', childKey: '' };
+  if (stepType === 'CORTEX_STEP_TYPE_VIEW_FILE') {
+    const vf = step.viewFile;
+    if (vf?.isSkillFile || (vf?.absolutePathUri && /SKILL\.md$/i.test(vf.absolutePathUri))) {
+      return 3;
     }
-    return { key: 'toolResults', childKey: 'fileReads' };
+    return 81; // toolResults -> fileReads
   }
-  if (stepType === 'CORTEX_STEP_TYPE_GENERIC' || toolName) {
+  if (stepType === 'CORTEX_STEP_TYPE_RUN_COMMAND') {
+    return 82; // toolResults -> otherOutputs
+  }
+  const rawTool = step?.metadata?.toolCall?.name;
+  const toolName = rawTool ? String(rawTool).trim().toLowerCase() : '';
+  const upperType = stepType ? stepType.toUpperCase() : '';
+  const upperLabel = fallbackLabel ? String(fallbackLabel).toUpperCase() : '';
+
+  if (upperType === 'CORTEX_STEP_TYPE_CHECKPOINT' || (upperLabel && upperLabel.includes('CHECKPOINT'))) return 4;
+  if (upperType === 'CORTEX_STEP_TYPE_USER_INPUT' || (upperLabel && upperLabel.includes('USER_INPUT'))) return 5;
+  if (upperType === 'CORTEX_STEP_TYPE_PLANNER_RESPONSE' || (upperLabel && upperLabel.includes('PLANNER_RESPONSE'))) return 6;
+  if (
+    upperType === 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE' ||
+    upperType === 'CORTEX_STEP_TYPE_EPHEMERAL_MESSAGE' ||
+    upperType === 'CORTEX_STEP_TYPE_INVOKE_SUBAGENT' ||
+    upperType === 'CORTEX_STEP_TYPE_ERROR_MESSAGE' ||
+    (upperLabel && (
+      upperLabel.includes('SYSTEM_MESSAGE') ||
+      upperLabel.includes('EPHEMERAL_MESSAGE') ||
+      upperLabel.includes('INVOKE_SUBAGENT') ||
+      upperLabel.includes('ERROR_MESSAGE')
+    ))
+  ) {
+    return 9;
+  }
+  if (upperType === 'CORTEX_STEP_TYPE_VIEW_FILE' || (upperLabel && upperLabel.includes('VIEW_FILE'))) {
+    const uri = String(step?.viewFile?.absolutePathUri || '');
+    if (step?.viewFile?.isSkillFile || /SKILL\.md$/i.test(uri)) return 3;
+    return 81;
+  }
+  if (upperType === 'CORTEX_STEP_TYPE_GENERIC' || toolName) {
     if (READ_TOOL_NAMES.has(toolName)) {
       const pathArg = String(step?.generic?.args?.Path || step?.viewFile?.absolutePathUri || '');
-      if (step?.viewFile?.isSkillFile || /SKILL\.md$/i.test(pathArg)) {
-        return { key: 'skills', childKey: '' };
-      }
-      return { key: 'toolResults', childKey: 'fileReads' };
+      if (step?.viewFile?.isSkillFile || /SKILL\.md$/i.test(pathArg)) return 3;
+      return 81;
     }
-    if (SUBAGENT_TASK_TOOL_NAMES.has(toolName)) {
-      return { key: 'subagentAndNotices', childKey: '' };
-    }
+    if (SUBAGENT_TASK_TOOL_NAMES.has(toolName)) return 9;
   }
-  return { key: 'toolResults', childKey: 'otherOutputs' };
+  return 82;
 }
 
 function estimateFallbackStepTokens(step) {
-  const stepType = String(step?.type || '').toUpperCase();
+  const stepType = step?.type;
+  if (stepType === 'CORTEX_STEP_TYPE_USER_INPUT') {
+    const ui = step.userInput;
+    return ui ? estimateTextTokens(ui.userResponse || ui.items || '') : 0;
+  }
+  if (stepType === 'CORTEX_STEP_TYPE_VIEW_FILE') {
+    return estimateTextTokens(step.viewFile?.content || '');
+  }
+  if (stepType === 'CORTEX_STEP_TYPE_RUN_COMMAND') {
+    const rc = step.runCommand;
+    if (!rc) return 0;
+    return (
+      estimateTextTokens(rc.commandLine || '') +
+      estimateTextTokens(rc.combinedOutput?.full || rc.combinedOutput || '')
+    );
+  }
+  if (stepType === 'CORTEX_STEP_TYPE_PLANNER_RESPONSE') {
+    const pr = step.plannerResponse;
+    if (!pr) return 0;
+    return (
+      estimateTextTokens(pr.response || pr.modifiedResponse || '') +
+      estimateTextTokens(pr.toolCalls || '')
+    );
+  }
   if (stepType === 'CORTEX_STEP_TYPE_CHECKPOINT') {
-    const cp = step?.checkpoint || {};
+    const cp = step.checkpoint;
+    if (!cp) return 0;
     return (
       estimateTextTokens(cp.sessionSummary || '') +
       estimateTextTokens(cp.capturedUserRequests || '') +
       estimateTextTokens(cp.artifactSnapshots || '')
     );
   }
-  if (stepType === 'CORTEX_STEP_TYPE_USER_INPUT') {
-    const ui = step?.userInput || {};
-    return estimateTextTokens(ui.userResponse || ui.items || '');
-  }
-  if (stepType === 'CORTEX_STEP_TYPE_PLANNER_RESPONSE') {
-    const pr = step?.plannerResponse || {};
-    return (
-      estimateTextTokens(pr.response || pr.modifiedResponse || '') +
-      estimateTextTokens(pr.toolCalls || '')
-    );
-  }
-  if (stepType === 'CORTEX_STEP_TYPE_VIEW_FILE') {
-    return estimateTextTokens(step?.viewFile?.content || '');
-  }
-  if (stepType === 'CORTEX_STEP_TYPE_RUN_COMMAND') {
-    const rc = step?.runCommand || {};
-    return (
-      estimateTextTokens(rc.commandLine || '') +
-      estimateTextTokens(rc.combinedOutput?.full || rc.combinedOutput || '')
-    );
-  }
-  if (stepType === 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE') {
-    return estimateTextTokens(step?.systemMessage?.message || '');
-  }
-  if (stepType === 'CORTEX_STEP_TYPE_EPHEMERAL_MESSAGE') {
-    return estimateTextTokens(step?.ephemeralMessage?.content || '');
-  }
-  if (stepType === 'CORTEX_STEP_TYPE_CODE_ACTION') {
-    return estimateTextTokens(step?.codeAction || '');
-  }
-  if (stepType === 'CORTEX_STEP_TYPE_SEARCH_WEB') {
-    return estimateTextTokens(step?.searchWeb?.summary || step?.searchWeb || '');
-  }
-  if (stepType === 'CORTEX_STEP_TYPE_MCP_TOOL') {
-    return estimateTextTokens(step?.mcpTool?.resultString || step?.mcpTool || '');
-  }
-  if (stepType === 'CORTEX_STEP_TYPE_INVOKE_SUBAGENT') {
-    return estimateTextTokens(step?.invokeSubagent || '');
-  }
-  if (stepType === 'CORTEX_STEP_TYPE_ERROR_MESSAGE') {
-    return estimateTextTokens(step?.errorMessage?.error || step?.errorMessage || '');
-  }
-  if (stepType === 'CORTEX_STEP_TYPE_GENERIC') {
+  const upper = String(stepType || '').toUpperCase();
+  if (upper === 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE') return estimateTextTokens(step?.systemMessage?.message || '');
+  if (upper === 'CORTEX_STEP_TYPE_EPHEMERAL_MESSAGE') return estimateTextTokens(step?.ephemeralMessage?.content || '');
+  if (upper === 'CORTEX_STEP_TYPE_CODE_ACTION') return estimateTextTokens(step?.codeAction || '');
+  if (upper === 'CORTEX_STEP_TYPE_SEARCH_WEB') return estimateTextTokens(step?.searchWeb?.summary || step?.searchWeb || '');
+  if (upper === 'CORTEX_STEP_TYPE_MCP_TOOL') return estimateTextTokens(step?.mcpTool?.resultString || step?.mcpTool || '');
+  if (upper === 'CORTEX_STEP_TYPE_INVOKE_SUBAGENT') return estimateTextTokens(step?.invokeSubagent || '');
+  if (upper === 'CORTEX_STEP_TYPE_ERROR_MESSAGE') return estimateTextTokens(step?.errorMessage?.error || step?.errorMessage || '');
+  if (upper === 'CORTEX_STEP_TYPE_GENERIC') {
     const res = step?.generic?.result;
     return estimateTextTokens(res?.result ?? res ?? step?.generic?.args ?? '');
   }
@@ -529,16 +608,32 @@ function estimateFallbackStepTokens(step) {
 }
 
 function distributeRoundedTotals(rawItems, targetTotal) {
-  const sum = rawItems.reduce((acc, v) => acc + Math.max(0, v), 0);
-  if (targetTotal <= 0 || sum <= 0) return rawItems.map(() => 0);
-  const scaled = rawItems.map((v) => (Math.max(0, v) / sum) * targetTotal);
-  const floors = scaled.map((v) => Math.floor(v));
-  let remainder = targetTotal - floors.reduce((acc, v) => acc + v, 0);
-  const order = scaled
-    .map((v, i) => ({ i, frac: v - floors[i] }))
-    .sort((a, b) => b.frac - a.frac);
-  for (let k = 0; k < remainder && k < order.length; k++) {
-    floors[order[k].i] += 1;
+  const n = rawItems.length;
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    if (rawItems[i] > 0) sum += rawItems[i];
+  }
+  const floors = new Array(n);
+  if (targetTotal <= 0 || sum <= 0) {
+    floors.fill(0);
+    return floors;
+  }
+  const order = new Array(n);
+  let floorSum = 0;
+  const scale = targetTotal / sum;
+  for (let i = 0; i < n; i++) {
+    const v = rawItems[i] > 0 ? rawItems[i] * scale : 0;
+    const fl = Math.floor(v);
+    floors[i] = fl;
+    floorSum += fl;
+    order[i] = { i, frac: v - fl };
+  }
+  const remainder = targetTotal - floorSum;
+  if (remainder > 0) {
+    order.sort((a, b) => b.frac - a.frac);
+    for (let k = 0; k < remainder && k < n; k++) {
+      floors[order[k].i] += 1;
+    }
   }
   return floors;
 }
@@ -554,16 +649,36 @@ export function analyzeContextBreakdown(trajectoryRes, { contextUsedTokens = 0, 
   const lastChatModel = genMetas.length > 0 ? genMetas[genMetas.length - 1]?.chatModel || null : null;
   const breakdownGroups = lastChatModel?.chatStartMetadata?.contextWindowMetadata?.tokenBreakdown?.groups;
 
-  const rawMap = new Map();
-  for (const def of CONTEXT_BREAKDOWN_SCHEMA) {
-    rawMap.set(def.key, {
-      tokens: 0,
-      estimated: false,
-      unavailable: false,
-      residualTokens: 0,
-      children: new Map(def.children.map((c) => [c.key, { tokens: 0, estimated: false }])),
-    });
-  }
+  // Indices match CONTEXT_BREAKDOWN_SCHEMA:
+  // 0:systemPrompt, 1:toolDefs, 2:userRules, 3:skills, 4:compactionSummary,
+  // 5:userMessages, 6:assistantReplies, 7:thinking, 8:toolResults, 9:subagentAndNotices
+  const toks = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  const est = [false, false, false, false, false, false, false, false, false, false];
+  const unavail = [false, false, false, false, false, false, false, false, false, false];
+  let residualSys = 0;
+  let tdBuiltin = 0, tdMcp = 0, tdBuiltinEst = false, tdMcpEst = false;
+  let trReads = 0, trOther = 0, trReadsEst = false, trOtherEst = false;
+
+  const addBucket = (bucketCode, num, markEst) => {
+    if (bucketCode === 81) {
+      toks[8] += num;
+      trReads += num;
+      if (markEst) {
+        est[8] = true;
+        trReadsEst = true;
+      }
+    } else if (bucketCode === 82) {
+      toks[8] += num;
+      trOther += num;
+      if (markEst) {
+        est[8] = true;
+        trOtherEst = true;
+      }
+    } else {
+      toks[bucketCode] += num;
+      if (markEst) est[bucketCode] = true;
+    }
+  };
 
   let source = 'steps_estimate';
   let hasBaseData = false;
@@ -576,21 +691,22 @@ export function analyzeContextBreakdown(trajectoryRes, { contextUsedTokens = 0, 
     let chatGroupTokens = 0;
     let chatGroupChildren = [];
 
-    for (const g of breakdownGroups) {
+    for (let i = 0; i < breakdownGroups.length; i++) {
+      const g = breakdownGroups[i];
       const type = String(g?.type || '');
       const num = Math.max(0, Math.round(toFiniteNumber(g?.numTokens)));
       if (type === 'TOKEN_TYPE_SYSTEM_PROMPT' || type === 'TOKEN_TYPE_PLUGINS' || type === 'TOKEN_TYPE_SUBAGENTS') {
-        rawMap.get('systemPrompt').tokens += num;
+        toks[0] += num;
       } else if (type === 'TOKEN_TYPE_TOOLS') {
-        rawMap.get('toolDefs').tokens += num;
-        rawMap.get('toolDefs').children.get('builtinTools').tokens += num;
+        toks[1] += num;
+        tdBuiltin += num;
       } else if (type === 'TOKEN_TYPE_MCP_TOOLS') {
-        rawMap.get('toolDefs').tokens += num;
-        rawMap.get('toolDefs').children.get('mcpTools').tokens += num;
+        toks[1] += num;
+        tdMcp += num;
       } else if (type === 'TOKEN_TYPE_RULES') {
-        rawMap.get('userRules').tokens += num;
+        toks[2] += num;
       } else if (type === 'TOKEN_TYPE_SKILLS') {
-        rawMap.get('skills').tokens += num;
+        toks[3] += num;
       } else if (type === 'TOKEN_TYPE_CHAT_MESSAGES') {
         chatGroupTokens += num;
         if (Array.isArray(g?.children)) chatGroupChildren = g.children;
@@ -599,40 +715,32 @@ export function analyzeContextBreakdown(trajectoryRes, { contextUsedTokens = 0, 
 
     const messagePrompts = Array.isArray(lastChatModel?.messagePrompts) ? lastChatModel.messagePrompts : [];
     if (messagePrompts.length > 0) {
-      for (const mp of messagePrompts) {
+      for (let i = 0; i < messagePrompts.length; i++) {
+        const mp = messagePrompts[i];
         const idx = Number.isInteger(mp?.stepIdx) ? mp.stepIdx : -1;
         const step = idx >= 0 && idx < steps.length ? steps[idx] : null;
         const num = Math.max(0, Math.round(toFiniteNumber(mp?.numTokens)));
         if (num <= 0) continue;
-        const { key, childKey } = classifyChatStepBucket(step, mp?.source || '');
-        const entry = rawMap.get(key);
-        entry.tokens += num;
-        if (childKey && entry.children.has(childKey)) {
-          entry.children.get(childKey).tokens += num;
-        }
+        addBucket(classifyChatStepBucket(step, mp?.source || ''), num, false);
       }
     } else if (chatGroupChildren.length > 0) {
-      for (const ch of chatGroupChildren) {
+      for (let i = 0; i < chatGroupChildren.length; i++) {
+        const ch = chatGroupChildren[i];
         const chName = String(ch?.name || '');
         const num = Math.max(0, Math.round(toFiniteNumber(ch?.numTokens)));
         if (num <= 0) continue;
         const idxMatch = /^(\d+):/.exec(chName);
         const step = idxMatch ? steps[Number(idxMatch[1])] : null;
-        const { key, childKey } = classifyChatStepBucket(step, chName);
-        const entry = rawMap.get(key);
-        entry.tokens += num;
-        if (childKey && entry.children.has(childKey)) {
-          entry.children.get(childKey).tokens += num;
-        }
+        addBucket(classifyChatStepBucket(step, chName), num, false);
       }
     } else if (chatGroupTokens > 0) {
-      rawMap.get('assistantReplies').tokens += chatGroupTokens;
-      rawMap.get('assistantReplies').estimated = true;
+      toks[6] += chatGroupTokens;
+      est[6] = true;
     }
 
     if (measuredThinking > 0) {
-      rawMap.get('thinking').tokens = measuredThinking;
-      rawMap.get('thinking').estimated = false;
+      toks[7] = measuredThinking;
+      est[7] = false;
     }
   } else {
     let startIdx = 0;
@@ -647,113 +755,101 @@ export function analyzeContextBreakdown(trajectoryRes, { contextUsedTokens = 0, 
     for (let i = startIdx; i < steps.length; i++) {
       const step = steps[i];
       if (!step) continue;
-      const { key, childKey } = classifyChatStepBucket(step);
       const tok = estimateFallbackStepTokens(step);
       if (tok > 0) {
-        const entry = rawMap.get(key);
-        entry.tokens += tok;
-        entry.estimated = true;
-        if (childKey && entry.children.has(childKey)) {
-          entry.children.get(childKey).tokens += tok;
-          entry.children.get(childKey).estimated = true;
-        }
+        addBucket(classifyChatStepBucket(step), tok, true);
       }
-      if (step.type === 'CORTEX_STEP_TYPE_PLANNER_RESPONSE' && step?.plannerResponse?.thinking) {
+      if (step.type === 'CORTEX_STEP_TYPE_PLANNER_RESPONSE' && step.plannerResponse?.thinking) {
         estimatedThinkingSum += estimateTextTokens(step.plannerResponse.thinking);
       }
     }
 
     if (measuredThinking > 0) {
-      rawMap.get('thinking').tokens = measuredThinking;
-      rawMap.get('thinking').estimated = false;
+      toks[7] = measuredThinking;
+      est[7] = false;
     } else if (estimatedThinkingSum > 0) {
-      rawMap.get('thinking').tokens = estimatedThinkingSum;
-      rawMap.get('thinking').estimated = true;
+      toks[7] = estimatedThinkingSum;
+      est[7] = true;
     }
   }
 
   let visibleSum = 0;
-  for (const def of CONTEXT_BREAKDOWN_SCHEMA) {
-    visibleSum += rawMap.get(def.key).tokens;
-  }
+  for (let i = 0; i < 10; i++) visibleSum += toks[i];
 
   let scaledDown = false;
   let residualTokens = 0;
 
   if (targetTotal > 0 && visibleSum > targetTotal) {
     scaledDown = true;
-    const rawVals = CONTEXT_BREAKDOWN_SCHEMA.map((def) => rawMap.get(def.key).tokens);
-    const scaledVals = distributeRoundedTotals(rawVals, targetTotal);
-    CONTEXT_BREAKDOWN_SCHEMA.forEach((def, idx) => {
-      const entry = rawMap.get(def.key);
-      const newVal = scaledVals[idx];
-      if (def.children.length > 0) {
-        const childVals = def.children.map((c) => entry.children.get(c.key).tokens);
-        const scaledChildren = distributeRoundedTotals(childVals, newVal);
-        def.children.forEach((c, cIdx) => {
-          const ce = entry.children.get(c.key);
-          ce.tokens = scaledChildren[cIdx];
-          ce.estimated = true;
-        });
+    const scaledVals = distributeRoundedTotals(toks, targetTotal);
+    for (let i = 0; i < 10; i++) {
+      const newVal = scaledVals[i];
+      if (i === 1) {
+        const sc = distributeRoundedTotals([tdBuiltin, tdMcp], newVal);
+        tdBuiltin = sc[0];
+        tdMcp = sc[1];
+        tdBuiltinEst = true;
+        tdMcpEst = true;
+      } else if (i === 8) {
+        const sc = distributeRoundedTotals([trReads, trOther], newVal);
+        trReads = sc[0];
+        trOther = sc[1];
+        trReadsEst = true;
+        trOtherEst = true;
       }
-      entry.tokens = newVal;
-      if (newVal > 0 || entry.estimated) entry.estimated = true;
-    });
+      toks[i] = newVal;
+      if (newVal > 0 || est[i]) est[i] = true;
+    }
   } else if (targetTotal > 0 && visibleSum < targetTotal) {
     residualTokens = targetTotal - visibleSum;
-    const sysEntry = rawMap.get('systemPrompt');
-    sysEntry.tokens += residualTokens;
-    sysEntry.residualTokens = residualTokens;
-    sysEntry.estimated = true;
+    toks[0] += residualTokens;
+    residualSys = residualTokens;
+    est[0] = true;
     if (!hasBaseData) {
-      for (const baseKey of ['toolDefs', 'userRules', 'skills']) {
-        const be = rawMap.get(baseKey);
-        if (be.tokens === 0) {
-          be.unavailable = true;
-          be.estimated = true;
-        }
-      }
+      if (toks[1] === 0) { unavail[1] = true; est[1] = true; }
+      if (toks[2] === 0) { unavail[2] = true; est[2] = true; }
+      if (toks[3] === 0) { unavail[3] = true; est[3] = true; }
     }
   } else if (targetTotal === 0 && !hasBaseData) {
-    for (const baseKey of ['systemPrompt', 'toolDefs', 'userRules', 'skills']) {
-      const be = rawMap.get(baseKey);
-      be.unavailable = true;
-      be.estimated = true;
+    for (let i = 0; i < 4; i++) {
+      unavail[i] = true;
+      est[i] = true;
     }
   }
 
   const effectiveTotal = targetTotal > 0 ? targetTotal : visibleSum;
-  let baseTokens = 0;
-  let dynamicTokens = 0;
+  const baseTokens = toks[0] + toks[1] + toks[2] + toks[3];
+  const dynamicTokens = toks[4] + toks[5] + toks[6] + toks[7] + toks[8] + toks[9];
 
-  const categories = CONTEXT_BREAKDOWN_SCHEMA.map((def) => {
-    const entry = rawMap.get(def.key);
-    if (def.group === 'base') baseTokens += entry.tokens;
-    else dynamicTokens += entry.tokens;
-    const children = def.children.map((c) => {
-      const ce = entry.children.get(c.key);
-      return {
-        key: c.key,
-        label: c.label,
-        group: c.group,
-        tokens: ce.tokens,
-        pct: calcPct(ce.tokens, effectiveTotal),
-        estimated: ce.estimated,
-        children: [],
-      };
-    });
-    return {
+  const categories = new Array(10);
+  for (let i = 0; i < 10; i++) {
+    const def = CONTEXT_BREAKDOWN_SCHEMA[i];
+    let children = [];
+    if (i === 1) {
+      const c0 = def.children[0], c1 = def.children[1];
+      children = [
+        { key: c0.key, label: c0.label, group: c0.group, tokens: tdBuiltin, pct: calcPct(tdBuiltin, effectiveTotal), estimated: tdBuiltinEst, children: [] },
+        { key: c1.key, label: c1.label, group: c1.group, tokens: tdMcp, pct: calcPct(tdMcp, effectiveTotal), estimated: tdMcpEst, children: [] },
+      ];
+    } else if (i === 8) {
+      const c0 = def.children[0], c1 = def.children[1];
+      children = [
+        { key: c0.key, label: c0.label, group: c0.group, tokens: trReads, pct: calcPct(trReads, effectiveTotal), estimated: trReadsEst, children: [] },
+        { key: c1.key, label: c1.label, group: c1.group, tokens: trOther, pct: calcPct(trOther, effectiveTotal), estimated: trOtherEst, children: [] },
+      ];
+    }
+    categories[i] = {
       key: def.key,
       label: def.label,
       group: def.group,
-      tokens: entry.tokens,
-      pct: calcPct(entry.tokens, effectiveTotal),
-      estimated: entry.estimated,
-      unavailable: entry.unavailable,
-      residualTokens: entry.residualTokens,
+      tokens: toks[i],
+      pct: calcPct(toks[i], effectiveTotal),
+      estimated: est[i],
+      unavailable: unavail[i],
+      residualTokens: i === 0 ? residualSys : 0,
       children,
     };
-  });
+  }
 
   const basePct = effectiveTotal > 0 ? Math.round((baseTokens / effectiveTotal) * 1000) / 10 : 0;
   const dynamicPct = effectiveTotal > 0 ? Math.round((100 - basePct) * 10) / 10 : 0;
@@ -777,7 +873,6 @@ export function analyzeContextBreakdown(trajectoryRes, { contextUsedTokens = 0, 
  */
 export function analyzeTrajectory(trajectoryRes, modelCatalog = {}) {
   const steps = trajectoryRes?.trajectory?.steps || trajectoryRes?.steps || [];
-  const plannerSteps = [];
 
   let totalUncachedInput = 0;
   let totalCacheRead = 0;
@@ -787,43 +882,85 @@ export function analyzeTrajectory(trajectoryRes, modelCatalog = {}) {
   let tpsGenSecSum = 0;
   let ttftSum = 0;
   let ttftCount = 0;
+  let stepCount = 0;
+  const recentBuf = new Array(12);
 
   for (let i = 0; i < steps.length; i++) {
-    const m = parsePlannerStepMetrics(steps[i], i, modelCatalog);
-    if (!m) continue;
+    const step = steps[i];
+    if (step?.type !== 'CORTEX_STEP_TYPE_PLANNER_RESPONSE') continue;
+    const meta = step.metadata;
+    const usage = meta?.modelUsage;
+    if (!usage || typeof usage !== 'object') continue;
 
-    totalUncachedInput += m.inputTokens;
-    totalCacheRead += m.cacheReadTokens;
-    totalThinking += m.thinkingTokens;
-    totalOutput += m.outputTokens;
-    if (m.tps !== null) {
-      tpsOutputSum += m.outputTokens;
-      tpsGenSecSum += m.genSecRaw;
+    const inputTokens = toFiniteNumber(usage.inputTokens);
+    const cacheReadTokens = toFiniteNumber(usage.cacheReadTokens);
+    const outputTokens = toFiniteNumber(usage.outputTokens);
+    const thinkingTokens = toFiniteNumber(usage.thinkingOutputTokens ?? usage.thinkingTokens);
+    const responseTokens = toFiniteNumber(usage.responseOutputTokens);
+    const contextTokens = inputTokens + cacheReadTokens;
+    const cacheHitPct =
+      contextTokens > 0 ? Math.round((cacheReadTokens / contextTokens) * 1000) / 10 : 0;
+
+    const createdMs = meta.createdAt ? fastIsoMs(meta.createdAt) : NaN;
+    const viewableMs = meta.viewableAt ? fastIsoMs(meta.viewableAt) : NaN;
+    const finishedMs = meta.finishedGeneratingAt ? fastIsoMs(meta.finishedGeneratingAt) : NaN;
+
+    const ttftRaw =
+      Number.isFinite(createdMs) && Number.isFinite(viewableMs) && viewableMs >= createdMs
+        ? (viewableMs - createdMs) / 1000
+        : null;
+    const ttftSec = ttftRaw !== null ? Math.round(ttftRaw * 100) / 100 : null;
+    const genAnchorMs = meta.viewableAt ? viewableMs : createdMs;
+    const genSecRaw =
+      Number.isFinite(genAnchorMs) && Number.isFinite(finishedMs) && finishedMs >= genAnchorMs
+        ? (finishedMs - genAnchorMs) / 1000
+        : null;
+    const genSec = genSecRaw !== null ? Math.round(genSecRaw * 100) / 100 : null;
+    const tps =
+      outputTokens > 0 && genSecRaw !== null && genSecRaw >= 0.05
+        ? Math.round((outputTokens / genSecRaw) * 10) / 10
+        : null;
+
+    totalUncachedInput += inputTokens;
+    totalCacheRead += cacheReadTokens;
+    totalThinking += thinkingTokens;
+    totalOutput += outputTokens;
+    if (tps !== null) {
+      tpsOutputSum += outputTokens;
+      tpsGenSecSum += genSecRaw;
     }
-    if (m.ttftSec !== null) {
-      ttftSum += m.ttftSec;
+    if (ttftSec !== null) {
+      ttftSum += ttftSec;
       ttftCount++;
     }
 
-    plannerSteps.push({
-      stepIndex: m.stepIndex,
-      createdAt: m.createdAt,
-      modelId: m.modelId,
-      modelLabel: m.modelLabel,
-      inputTokens: m.inputTokens,
-      cacheReadTokens: m.cacheReadTokens,
-      contextTokens: m.contextTokens,
-      cacheHitPct: m.cacheHitPct,
-      outputTokens: m.outputTokens,
-      thinkingTokens: m.thinkingTokens,
-      responseTokens: m.responseTokens,
-      ttftSec: m.ttftSec,
-      genSec: m.genSec,
-      tps: m.tps,
-    });
+    recentBuf[stepCount % 12] = {
+      stepIndex: i,
+      createdAt: meta.createdAt || null,
+      modelId: String(usage.model || meta.generatorModel || '').trim(),
+      inputTokens,
+      cacheReadTokens,
+      contextTokens,
+      cacheHitPct,
+      outputTokens,
+      thinkingTokens,
+      responseTokens,
+      ttftSec,
+      genSec,
+      tps,
+    };
+    stepCount++;
   }
 
-  const last = plannerSteps.at(-1) || null;
+  const recentCount = Math.min(stepCount, 12);
+  const recentSteps = new Array(recentCount);
+  for (let k = 0; k < recentCount; k++) {
+    const item = recentBuf[(stepCount - 1 - k) % 12];
+    item.modelLabel = resolveModelDisplayName(item.modelId, modelCatalog);
+    recentSteps[k] = item;
+  }
+
+  const last = recentSteps[0] || null;
   const lastMeta = last ? modelCatalog[last.modelId] || null : null;
   const compactLimit = lastMeta?.compactLimit || null;
   const maxTokens = lastMeta?.maxTokens || null;
@@ -861,7 +998,7 @@ export function analyzeTrajectory(trajectoryRes, modelCatalog = {}) {
       statusLevel: getContextStatusLevel(contextTokens),
     },
     sessionTotals: {
-      stepCount: plannerSteps.length,
+      stepCount,
       uncachedInput: totalUncachedInput,
       cacheRead: totalCacheRead,
       thinking: totalThinking,
@@ -871,7 +1008,7 @@ export function analyzeTrajectory(trajectoryRes, modelCatalog = {}) {
       avgTtftSec: ttftCount > 0 ? Math.round((ttftSum / ttftCount) * 100) / 100 : null,
       avgCacheHitPct,
     },
-    recentSteps: plannerSteps.slice(-12).reverse(),
+    recentSteps,
     contextBreakdown,
   };
 }
@@ -879,50 +1016,109 @@ export function analyzeTrajectory(trajectoryRes, modelCatalog = {}) {
 /**
  * Extracts lightweight per-step token and speed records from a GetCascadeTrajectory response.
  */
-export function extractUsageSteps(trajectoryRes, modelCatalog = {}) {
+export function extractUsageSteps(trajectoryRes, _modelCatalog = {}) {
   const steps = trajectoryRes?.trajectory?.steps || trajectoryRes?.steps || [];
   const out = [];
   for (let i = 0; i < steps.length; i++) {
-    const m = parsePlannerStepMetrics(steps[i], i, modelCatalog);
-    if (!m || !Number.isFinite(m.ts)) continue;
+    const step = steps[i];
+    if (step?.type !== 'CORTEX_STEP_TYPE_PLANNER_RESPONSE') continue;
+    const meta = step.metadata;
+    const usage = meta?.modelUsage;
+    if (!usage || typeof usage !== 'object') continue;
+    const createdStr = meta.createdAt;
+    if (!createdStr) continue;
+    const ts = fastIsoMs(createdStr);
+    if (!Number.isFinite(ts)) continue;
+
+    const inputTokens = toFiniteNumber(usage.inputTokens);
+    const cacheReadTokens = toFiniteNumber(usage.cacheReadTokens);
+    const outputTokens = toFiniteNumber(usage.outputTokens);
+    const thinkingTokens = toFiniteNumber(usage.thinkingOutputTokens ?? usage.thinkingTokens);
+
+    const viewableStr = meta.viewableAt;
+    const finishedStr = meta.finishedGeneratingAt;
+    const viewableMs = viewableStr ? fastIsoMs(viewableStr) : NaN;
+    const finishedMs = finishedStr ? fastIsoMs(finishedStr) : NaN;
+
+    const ttftRaw =
+      Number.isFinite(viewableMs) && viewableMs >= ts ? (viewableMs - ts) / 1000 : null;
+    const ttftMs = ttftRaw !== null ? Math.round(ttftRaw * 1000) : null;
+    const totalRaw =
+      Number.isFinite(finishedMs) && finishedMs >= ts ? (finishedMs - ts) / 1000 : null;
+    const totalDurationMs = totalRaw !== null ? Math.round(totalRaw * 1000) : null;
+    const genAnchorMs = viewableStr ? viewableMs : ts;
+    const genSecRaw =
+      Number.isFinite(genAnchorMs) && Number.isFinite(finishedMs) && finishedMs >= genAnchorMs
+        ? (finishedMs - genAnchorMs) / 1000
+        : null;
+    const genSec = genSecRaw !== null ? Math.round(genSecRaw * 100) / 100 : null;
+    const tps =
+      outputTokens > 0 && genSecRaw !== null && genSecRaw >= 0.05
+        ? Math.round((outputTokens / genSecRaw) * 10) / 10
+        : null;
+
     out.push({
-      ts: m.ts,
-      modelId: m.modelId || 'Unknown',
-      inputTokens: m.inputTokens,
-      cacheReadTokens: m.cacheReadTokens,
-      outputTokens: m.outputTokens,
-      thinkingTokens: m.thinkingTokens,
-      ttftMs: m.ttftMs,
-      totalDurationMs: m.totalDurationMs,
-      genSec: m.genSec,
-      tps: m.tps,
+      ts,
+      modelId: String(usage.model || meta.generatorModel || '').trim() || 'Unknown',
+      inputTokens,
+      cacheReadTokens,
+      outputTokens,
+      thinkingTokens,
+      ttftMs,
+      totalDurationMs,
+      genSec,
+      tps,
     });
   }
   return out;
 }
 
 export function computeMedian(values) {
+  if (!values || !values.length) return null;
   const nums = [];
-  for (const v of values || []) {
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i];
     if (v === null || v === undefined || v === '' || typeof v === 'boolean') continue;
-    const n = Number(v);
+    const n = typeof v === 'number' ? v : Number(v);
     if (Number.isFinite(n)) nums.push(n);
   }
-  if (!nums.length) return null;
-  nums.sort((a, b) => a - b);
-  const mid = Math.floor(nums.length / 2);
-  return nums.length % 2 === 1 ? nums[mid] : (nums[mid - 1] + nums[mid]) / 2;
+  const n = nums.length;
+  if (n === 0) return null;
+  if (n === 1) return nums[0];
+  if (n === 2) return (nums[0] + nums[1]) * 0.5;
+  if (n <= 16) {
+    for (let i = 1; i < n; i++) {
+      const x = nums[i];
+      let j = i - 1;
+      while (j >= 0 && nums[j] > x) {
+        nums[j + 1] = nums[j];
+        j--;
+      }
+      nums[j + 1] = x;
+    }
+  } else {
+    nums.sort((a, b) => a - b);
+  }
+  const mid = n >> 1;
+  return (n & 1) === 1 ? nums[mid] : (nums[mid - 1] + nums[mid]) * 0.5;
 }
 
 export function matchesLengthBucket(outputTokens, bucket = 'all') {
-  const n = toFiniteNumber(outputTokens);
+  if (bucket === 'all' || !bucket) return true;
+  const n = typeof outputTokens === 'number' && Number.isFinite(outputTokens) ? outputTokens : toFiniteNumber(outputTokens);
   if (bucket === 'short') return n < 500;
   if (bucket === 'medium') return n >= 500 && n <= 2000;
   if (bucket === 'long') return n > 2000;
   return true;
 }
 
+const familyTierCache = new Map();
+
 export function parseModelFamilyAndTier(modelId = '', modelLabel = '') {
+  let byLabel = familyTierCache.get(modelId);
+  let hit = byLabel !== undefined ? byLabel.get(modelLabel) : undefined;
+  if (hit !== undefined) return hit;
+
   const combined = `${modelLabel || ''} ${modelId || ''}`;
   let tier = '未標示';
   if (/\bxhigh\b/i.test(combined)) tier = 'XHigh';
@@ -938,22 +1134,57 @@ export function parseModelFamilyAndTier(modelId = '', modelLabel = '') {
   family = family.replace(/^Gemini\s+4\s+(Neon|Hydrogen|Carbon|Argon)$/i, 'Gemini $1');
   if (!family) family = 'Unknown';
 
-  return { family, tier };
+  hit = Object.freeze({ family, tier });
+  if (familyTierCache.size >= 256) familyTierCache.clear();
+  if (!byLabel) {
+    byLabel = new Map();
+    familyTierCache.set(modelId, byLabel);
+  }
+  if (byLabel.size < 256) byLabel.set(modelLabel, hit);
+  return hit;
 }
 
 function roundOrNull(val, decimals) {
   if (val === null || val === undefined || !Number.isFinite(val)) return null;
+  if (decimals === 0) return Math.round(val);
+  if (decimals === 1) return Math.round(val * 10) / 10;
+  if (decimals === 2) return Math.round(val * 100) / 100;
   const f = 10 ** decimals;
   return Math.round(val * f) / f;
 }
 
+function pad2(n) {
+  return n < 10 ? `0${n}` : String(n);
+}
+
+function dayIdxToParts(dayIdx) {
+  // Civil-from-days algorithm (Howard Hinnant), exact for UTC dayIdx
+  const z = dayIdx + 719468;
+  const era = (z >= 0 ? z : z - 146096) / 146097 | 0;
+  const doe = z - era * 146097;
+  const yoe = (doe - ((doe / 1460) | 0) + ((doe / 36524) | 0) - ((doe / 146096) | 0)) / 365 | 0;
+  const y = yoe + era * 400;
+  const doy = doe - (365 * yoe + (yoe >> 2) - ((yoe / 100) | 0));
+  const mp = (5 * doy + 2) / 153 | 0;
+  const d = doy - ((153 * mp + 2) / 5 | 0) + 1;
+  const m = mp + (mp < 10 ? 3 : -9);
+  const yr = y + (m <= 2 ? 1 : 0);
+  return { yr, mStr: pad2(m), dStr: pad2(d) };
+}
+
 function formatLocalParts(tsMs, tzOffsetMin) {
-  const shifted = new Date(tsMs + tzOffsetMin * 60_000);
-  const y = shifted.getUTCFullYear();
-  const m = String(shifted.getUTCMonth() + 1).padStart(2, '0');
-  const d = String(shifted.getUTCDate()).padStart(2, '0');
-  const h = String(shifted.getUTCHours()).padStart(2, '0');
-  return { dateKey: `${y}-${m}-${d}`, hourKey: `${y}-${m}-${d} ${h}:00`, mmdd: `${m}/${d}`, hhmm: `${h}:00` };
+  const shifted = tsMs + tzOffsetMin * 60_000;
+  const dayIdx = Math.floor(shifted / 86_400_000);
+  const msInDay = shifted - dayIdx * 86_400_000;
+  const h = Math.floor(msInDay / 3_600_000);
+  const { yr, mStr, dStr } = dayIdxToParts(dayIdx);
+  const hStr = pad2(h);
+  return {
+    dateKey: `${yr}-${mStr}-${dStr}`,
+    hourKey: `${yr}-${mStr}-${dStr} ${hStr}:00`,
+    mmdd: `${mStr}/${dStr}`,
+    hhmm: `${hStr}:00`,
+  };
 }
 
 function formatShortModelId(modelId) {
@@ -963,16 +1194,142 @@ function formatShortModelId(modelId) {
   return raw.replace(/^MODEL_/i, '').slice(0, 18) || 'Unknown';
 }
 
+function quickselectK(arr, left, right, k) {
+  while (left < right) {
+    if (right - left <= 16) {
+      for (let i = left + 1; i <= right; i++) {
+        const x = arr[i];
+        let j = i - 1;
+        while (j >= left && arr[j] > x) {
+          arr[j + 1] = arr[j];
+          j--;
+        }
+        arr[j + 1] = x;
+      }
+      return arr[k];
+    }
+    const mid = (left + right) >> 1;
+    if (arr[mid] < arr[left]) { const t = arr[left]; arr[left] = arr[mid]; arr[mid] = t; }
+    if (arr[right] < arr[left]) { const t = arr[left]; arr[left] = arr[right]; arr[right] = t; }
+    if (arr[mid] > arr[right]) { const t = arr[mid]; arr[mid] = arr[right]; arr[right] = t; }
+    const pivot = arr[mid];
+    let i = left + 1;
+    let j = right - 1;
+    while (true) {
+      while (arr[i] < pivot) i++;
+      while (arr[j] > pivot) j--;
+      if (i >= j) break;
+      const t = arr[i];
+      arr[i] = arr[j];
+      arr[j] = t;
+      i++;
+      j--;
+    }
+    if (j < k) left = j + 1;
+    else right = j;
+  }
+  return arr[k];
+}
+
+function medianFloatBuf(buf, len) {
+  if (len === 0) return null;
+  if (len === 1) return buf[0];
+  if (len === 2) return (buf[0] + buf[1]) * 0.5;
+  if (len <= 24) {
+    for (let i = 1; i < len; i++) {
+      const x = buf[i];
+      let j = i - 1;
+      while (j >= 0 && buf[j] > x) {
+        buf[j + 1] = buf[j];
+        j--;
+      }
+      buf[j + 1] = x;
+    }
+    const mid = len >> 1;
+    return (len & 1) === 1 ? buf[mid] : (buf[mid - 1] + buf[mid]) * 0.5;
+  }
+  const mid = len >> 1;
+  const hi = quickselectK(buf, 0, len - 1, mid);
+  if ((len & 1) === 1) return hi;
+  let lo = buf[0];
+  for (let i = 1; i < mid; i++) {
+    if (buf[i] > lo) lo = buf[i];
+  }
+  return (lo + hi) * 0.5;
+}
+
+let spdScratchCap = 1024;
+let spdTtftBuf = new Float64Array(spdScratchCap);
+let spdTotBuf = new Float64Array(spdScratchCap);
+let spdTpsBuf = new Float64Array(spdScratchCap);
+let spdOutBuf = new Float64Array(spdScratchCap);
+let spdThkBuf = new Float64Array(spdScratchCap);
+
+function ensureSpdScratch(n) {
+  if (n <= spdScratchCap) return;
+  spdScratchCap = Math.max(n, spdScratchCap * 2);
+  spdTtftBuf = new Float64Array(spdScratchCap);
+  spdTotBuf = new Float64Array(spdScratchCap);
+  spdTpsBuf = new Float64Array(spdScratchCap);
+  spdOutBuf = new Float64Array(spdScratchCap);
+  spdThkBuf = new Float64Array(spdScratchCap);
+}
+
 function summarizeSpeedGroup(items) {
   const sampleCount = items.length;
+  if (sampleCount === 0) {
+    return {
+      sampleCount: 0,
+      isInsufficient: true,
+      medianTtftSec: null,
+      medianTotalSec: null,
+      medianTps: null,
+      medianOutputTokens: null,
+      medianThinkingTokens: null,
+    };
+  }
+  ensureSpdScratch(sampleCount);
+  let nTtft = 0, nTot = 0, nTps = 0;
+  for (let i = 0; i < sampleCount; i++) {
+    const s = items[i];
+    const ttft = s.ttftMs;
+    if (typeof ttft === 'number') {
+      if (Number.isFinite(ttft)) spdTtftBuf[nTtft++] = ttft / 1000;
+    } else if (ttft !== null && ttft !== undefined && ttft !== '' && typeof ttft !== 'boolean') {
+      const v = Number(ttft);
+      if (Number.isFinite(v)) spdTtftBuf[nTtft++] = v / 1000;
+    }
+
+    const tot = s.totalDurationMs;
+    if (typeof tot === 'number') {
+      if (Number.isFinite(tot)) spdTotBuf[nTot++] = tot / 1000;
+    } else if (tot !== null && tot !== undefined && tot !== '' && typeof tot !== 'boolean') {
+      const v = Number(tot);
+      if (Number.isFinite(v)) spdTotBuf[nTot++] = v / 1000;
+    }
+
+    const tps = s.tps;
+    if (typeof tps === 'number') {
+      if (Number.isFinite(tps)) spdTpsBuf[nTps++] = tps;
+    } else if (tps !== null && tps !== undefined && tps !== '' && typeof tps !== 'boolean') {
+      const v = Number(tps);
+      if (Number.isFinite(v)) spdTpsBuf[nTps++] = v;
+    }
+
+    const out = s.outputTokens;
+    spdOutBuf[i] = typeof out === 'number' && Number.isFinite(out) ? out : toFiniteNumber(out);
+    const thk = s.thinkingTokens;
+    spdThkBuf[i] = typeof thk === 'number' && Number.isFinite(thk) ? thk : toFiniteNumber(thk);
+  }
+
   return {
     sampleCount,
     isInsufficient: sampleCount < SPEED_MIN_SAMPLES,
-    medianTtftSec: roundOrNull(computeMedian(items.map((s) => (Number.isFinite(s.ttftMs) ? s.ttftMs / 1000 : null))), 2),
-    medianTotalSec: roundOrNull(computeMedian(items.map((s) => (Number.isFinite(s.totalDurationMs) ? s.totalDurationMs / 1000 : null))), 2),
-    medianTps: roundOrNull(computeMedian(items.map((s) => (Number.isFinite(s.tps) ? s.tps : null))), 1),
-    medianOutputTokens: roundOrNull(computeMedian(items.map((s) => toFiniteNumber(s.outputTokens))), 0),
-    medianThinkingTokens: roundOrNull(computeMedian(items.map((s) => toFiniteNumber(s.thinkingTokens))), 0),
+    medianTtftSec: roundOrNull(medianFloatBuf(spdTtftBuf, nTtft), 2),
+    medianTotalSec: roundOrNull(medianFloatBuf(spdTotBuf, nTot), 2),
+    medianTps: roundOrNull(medianFloatBuf(spdTpsBuf, nTps), 1),
+    medianOutputTokens: roundOrNull(medianFloatBuf(spdOutBuf, sampleCount), 0),
+    medianThinkingTokens: roundOrNull(medianFloatBuf(spdThkBuf, sampleCount), 0),
   };
 }
 
@@ -1000,79 +1357,189 @@ export function aggregateSpeedAnalysis(
     ? baselineCutoffMs
     : nowMs - USAGE_WINDOWS_MS['7d'];
   const minCutoff = Math.min(cutoffMs, effectiveBaselineCutoff);
+  const tzOffsetMs = tzOffsetMin * 60_000;
 
-  const windowSteps = [];
-  const baselineSteps = [];
-  const todaySteps = [];
+  const todayDayIdx = Math.floor((nowMs + tzOffsetMs) / 86_400_000);
+  const yesterdayDayIdx = todayDayIdx - 1;
+  const todayStartMs = todayDayIdx * 86_400_000 - tzOffsetMs;
+  const todayEndMs = todayStartMs + 86_400_000;
 
-  const todayKey = formatLocalParts(nowMs, tzOffsetMin).dateKey;
-  const yesterdayKey = formatLocalParts(nowMs - 86_400_000, tzOffsetMin).dateKey;
+  const checkBucket = lengthBucket && lengthBucket !== 'all';
+  const baseInsideWindow = effectiveBaselineCutoff >= cutoffMs;
+  const todayInsideWindow = todayStartMs >= cutoffMs;
+  const modelMetaCache = new Map();
+  const routeMap = new Map();
+  const familyMap = new Map();
+  const extraBaselineItems = baseInsideWindow ? null : new Map();
+  const extraTodayItems = todayInsideWindow ? null : new Map();
+  let totalSamples = 0;
 
-  for (const steps of conversationStepsList || []) {
-    for (const s of steps || []) {
-      if (!Number.isFinite(s?.ts) || s.ts < minCutoff || s.ts > nowMs) continue;
-      if (!matchesLengthBucket(s.outputTokens, lengthBucket)) continue;
-      const modelId = String(s.modelId || 'Unknown');
-      const modelLabel = resolveModelDisplayName(modelId, modelCatalog);
-      const enriched = { ...s, modelId, modelLabel };
-      if (s.ts >= cutoffMs) windowSteps.push(enriched);
-      if (s.ts >= effectiveBaselineCutoff) baselineSteps.push(enriched);
-      if (formatLocalParts(s.ts, tzOffsetMin).dateKey === todayKey) todaySteps.push(enriched);
+  let lastRawId = undefined;
+  let lastMeta = null;
+
+  if (conversationStepsList) {
+    for (let c = 0; c < conversationStepsList.length; c++) {
+      const steps = conversationStepsList[c];
+      if (!steps) continue;
+      for (let i = 0; i < steps.length; i++) {
+        const s = steps[i];
+        const ts = s?.ts;
+        if (typeof ts !== 'number' || ts - ts !== 0 || ts < minCutoff || ts > nowMs) continue;
+        if (checkBucket && !matchesLengthBucket(s.outputTokens, lengthBucket)) continue;
+
+        const rawId = s.modelId || 'Unknown';
+        let meta;
+        if (rawId === lastRawId) {
+          meta = lastMeta;
+        } else {
+          meta = modelMetaCache.get(rawId);
+          if (!meta) {
+            const modelId = String(rawId);
+            const modelLabel = resolveModelDisplayName(modelId, modelCatalog);
+            const ft = parseModelFamilyAndTier(modelId, modelLabel);
+            meta = {
+              modelId,
+              modelLabel,
+              shortModelId: formatShortModelId(modelId),
+              family: ft.family,
+              tier: ft.tier,
+              routeItems: [],
+              familyTierItems: null,
+              familyEntry: null,
+            };
+            modelMetaCache.set(rawId, meta);
+            routeMap.set(modelId, meta);
+
+            let fEntry = familyMap.get(ft.family);
+            if (!fEntry) {
+              fEntry = { family: ft.family, sampleCount: 0, tierMap: new Map() };
+              familyMap.set(ft.family, fEntry);
+            }
+            let tItems = fEntry.tierMap.get(ft.tier);
+            if (!tItems) {
+              tItems = [];
+              fEntry.tierMap.set(ft.tier, tItems);
+            }
+            meta.familyEntry = fEntry;
+            meta.familyTierItems = tItems;
+          }
+          lastRawId = rawId;
+          lastMeta = meta;
+        }
+
+        if (ts >= cutoffMs) {
+          totalSamples += 1;
+          meta.routeItems.push(s);
+          meta.familyEntry.sampleCount += 1;
+          meta.familyTierItems.push(s);
+        } else {
+          if (extraBaselineItems && ts >= effectiveBaselineCutoff) {
+            let bArr = extraBaselineItems.get(meta.modelId);
+            if (!bArr) { bArr = [s]; extraBaselineItems.set(meta.modelId, bArr); }
+            else bArr.push(s);
+          }
+          if (extraTodayItems && ts >= todayStartMs && ts < todayEndMs) {
+            let tArr = extraTodayItems.get(meta.modelId);
+            if (!tArr) { tArr = [s]; extraTodayItems.set(meta.modelId, tArr); }
+            else tArr.push(s);
+          }
+        }
+      }
     }
   }
 
-  const modelCountMap = new Map();
-  for (const s of windowSteps) {
-    let entry = modelCountMap.get(s.modelId);
-    if (!entry) {
-      entry = { modelId: s.modelId, modelLabel: s.modelLabel, shortModelId: formatShortModelId(s.modelId), sampleCount: 0 };
-      modelCountMap.set(s.modelId, entry);
-    }
-    entry.sampleCount += 1;
+  const byRoute = [];
+  const availableModels = [];
+  for (const m of routeMap.values()) {
+    const cnt = m.routeItems.length;
+    if (cnt === 0) continue;
+    availableModels.push({
+      modelId: m.modelId,
+      modelLabel: m.modelLabel,
+      shortModelId: m.shortModelId,
+      sampleCount: cnt,
+    });
+    byRoute.push({
+      modelId: m.modelId,
+      shortModelId: m.shortModelId,
+      modelLabel: m.modelLabel,
+      family: m.family,
+      tier: m.tier,
+      ...summarizeSpeedGroup(m.routeItems),
+    });
   }
-  const availableModels = Array.from(modelCountMap.values()).sort(
-    (a, b) => b.sampleCount - a.sampleCount || a.modelLabel.localeCompare(b.modelLabel)
-  );
+  availableModels.sort((a, b) => b.sampleCount - a.sampleCount || a.modelLabel.localeCompare(b.modelLabel));
+  byRoute.sort((a, b) => b.sampleCount - a.sampleCount || a.modelLabel.localeCompare(b.modelLabel));
+
   const selectedModelId =
-    dateModelId && availableModels.some((m) => m.modelId === dateModelId)
+    dateModelId && routeMap.get(dateModelId)?.routeItems.length > 0
       ? dateModelId
       : availableModels[0]?.modelId || '';
 
   const isHourly = window === '5h';
   const dateBuckets = new Map();
-  for (const s of windowSteps) {
-    if (s.modelId !== selectedModelId) continue;
-    const parts = formatLocalParts(s.ts, tzOffsetMin);
-    const key = isHourly ? parts.hourKey : parts.dateKey;
-    const dayTag = parts.dateKey === todayKey ? 'today' : parts.dateKey === yesterdayKey ? 'yesterday' : '';
-    const label = isHourly
-      ? (parts.dateKey === todayKey ? `今日 ${parts.hhmm}` : `${parts.mmdd} ${parts.hhmm}`)
-      : parts.dateKey === todayKey
-        ? `${parts.mmdd}（今日）`
-        : parts.dateKey === yesterdayKey
-          ? `${parts.mmdd}（昨日）`
-          : parts.mmdd;
-    let bucket = dateBuckets.get(key);
+  const selMeta = selectedModelId ? routeMap.get(selectedModelId) : null;
+  const selRouteItems = selMeta ? selMeta.routeItems : [];
+  for (let i = 0; i < selRouteItems.length; i++) {
+    const s = selRouteItems[i];
+    const shifted = s.ts + tzOffsetMs;
+    const keyNum = isHourly ? Math.floor(shifted / 3_600_000) : Math.floor(shifted / 86_400_000);
+    let bucket = dateBuckets.get(keyNum);
     if (!bucket) {
-      bucket = { key, label, dayTag, isHourly, mmdd: parts.mmdd, hhmm: parts.hhmm, items: [] };
-      dateBuckets.set(key, bucket);
+      bucket = { keyNum, firstShifted: shifted, items: [s] };
+      dateBuckets.set(keyNum, bucket);
+    } else {
+      bucket.items.push(s);
     }
-    bucket.items.push(s);
   }
-  const dateRows = Array.from(dateBuckets.values())
-    .sort((a, b) => b.key.localeCompare(a.key))
-    .map((b) => ({
-      key: b.key,
-      label: b.label,
-      dayTag: b.dayTag,
-      isHourly: b.isHourly,
-      mmdd: b.mmdd,
-      hhmm: b.hhmm,
-      ...summarizeSpeedGroup(b.items),
-    }));
 
-  const baselineSummary = summarizeSpeedGroup(baselineSteps.filter((s) => s.modelId === selectedModelId));
-  const todaySummary = summarizeSpeedGroup(todaySteps.filter((s) => s.modelId === selectedModelId));
+  const sortedBuckets = Array.from(dateBuckets.values()).sort((a, b) => b.keyNum - a.keyNum);
+  const dateRows = new Array(sortedBuckets.length);
+  for (let i = 0; i < sortedBuckets.length; i++) {
+    const b = sortedBuckets[i];
+    const dayIdx = isHourly ? Math.floor(b.keyNum / 24) : b.keyNum;
+    const firstDayIdx = Math.floor(b.firstShifted / 86_400_000);
+    const firstHour = Math.floor((b.firstShifted - firstDayIdx * 86_400_000) / 3_600_000);
+    const { yr, mStr, dStr } = dayIdxToParts(dayIdx);
+    const mmdd = `${mStr}/${dStr}`;
+    const hhmm = `${pad2(firstHour)}:00`;
+    const key = isHourly ? `${yr}-${mStr}-${dStr} ${hhmm}` : `${yr}-${mStr}-${dStr}`;
+    const dayTag = dayIdx === todayDayIdx ? 'today' : dayIdx === yesterdayDayIdx ? 'yesterday' : '';
+    const label = isHourly
+      ? (dayTag === 'today' ? `今日 ${hhmm}` : `${mmdd} ${hhmm}`)
+      : dayTag === 'today'
+        ? `${mmdd}（今日）`
+        : dayTag === 'yesterday'
+          ? `${mmdd}（昨日）`
+          : mmdd;
+    dateRows[i] = {
+      key,
+      label,
+      dayTag,
+      isHourly,
+      mmdd,
+      hhmm,
+      ...summarizeSpeedGroup(b.items),
+    };
+  }
+
+  const selBaselineItems = [];
+  const selTodayItems = [];
+  for (let i = 0; i < selRouteItems.length; i++) {
+    const s = selRouteItems[i];
+    if (s.ts >= effectiveBaselineCutoff) selBaselineItems.push(s);
+    if (s.ts >= todayStartMs && s.ts < todayEndMs) selTodayItems.push(s);
+  }
+  if (extraBaselineItems && selectedModelId) {
+    const extraB = extraBaselineItems.get(selectedModelId);
+    if (extraB) for (let i = 0; i < extraB.length; i++) selBaselineItems.push(extraB[i]);
+  }
+  if (extraTodayItems && selectedModelId) {
+    const extraT = extraTodayItems.get(selectedModelId);
+    if (extraT) for (let i = 0; i < extraT.length; i++) selTodayItems.push(extraT[i]);
+  }
+  const baselineSummary = summarizeSpeedGroup(selBaselineItems);
+  const todaySummary = summarizeSpeedGroup(selTodayItems);
   const todayVsBaseline = {
     todaySampleCount: todaySummary.sampleCount,
     baselineSampleCount: baselineSummary.sampleCount,
@@ -1081,65 +1548,33 @@ export function aggregateSpeedAnalysis(
     totalDeltaPct: calcDeltaPct(todaySummary.medianTotalSec, baselineSummary.medianTotalSec),
   };
 
-  const routeMap = new Map();
-  for (const s of windowSteps) {
-    let bucket = routeMap.get(s.modelId);
-    if (!bucket) {
-      const { family, tier } = parseModelFamilyAndTier(s.modelId, s.modelLabel);
-      bucket = {
-        modelId: s.modelId,
-        shortModelId: formatShortModelId(s.modelId),
-        modelLabel: s.modelLabel,
-        family,
-        tier,
-        items: [],
-      };
-      routeMap.set(s.modelId, bucket);
-    }
-    bucket.items.push(s);
+  const nonEmptyFamilies = [];
+  for (const f of familyMap.values()) {
+    if (f.sampleCount > 0) nonEmptyFamilies.push(f);
   }
-  const byRoute = Array.from(routeMap.values())
-    .map((b) => ({
-      modelId: b.modelId,
-      shortModelId: b.shortModelId,
-      modelLabel: b.modelLabel,
-      family: b.family,
-      tier: b.tier,
-      ...summarizeSpeedGroup(b.items),
-    }))
-    .sort((a, b) => b.sampleCount - a.sampleCount || a.modelLabel.localeCompare(b.modelLabel));
-
-  const familyMap = new Map();
-  for (const s of windowSteps) {
-    const { family, tier } = parseModelFamilyAndTier(s.modelId, s.modelLabel);
-    let fEntry = familyMap.get(family);
-    if (!fEntry) {
-      fEntry = { family, sampleCount: 0, tierMap: new Map() };
-      familyMap.set(family, fEntry);
+  nonEmptyFamilies.sort((a, b) => b.sampleCount - a.sampleCount || a.family.localeCompare(b.family));
+  const familyGroups = new Array(nonEmptyFamilies.length);
+  const availableFamilies = new Array(nonEmptyFamilies.length);
+  for (let i = 0; i < nonEmptyFamilies.length; i++) {
+    const f = nonEmptyFamilies[i];
+    const tiers = [];
+    for (let t = 0; t < THINKING_TIER_ORDER.length; t++) {
+      const tName = THINKING_TIER_ORDER[t];
+      const items = f.tierMap.get(tName);
+      if (items && items.length > 0) {
+        tiers.push({
+          tier: tName,
+          tierKey: tName === '未標示' ? 'unknown' : tName,
+          ...summarizeSpeedGroup(items),
+        });
+      }
     }
-    fEntry.sampleCount += 1;
-    let tItems = fEntry.tierMap.get(tier);
-    if (!tItems) {
-      tItems = [];
-      fEntry.tierMap.set(tier, tItems);
-    }
-    tItems.push(s);
+    familyGroups[i] = { family: f.family, sampleCount: f.sampleCount, tiers };
+    availableFamilies[i] = { family: f.family, sampleCount: f.sampleCount };
   }
-  const familyGroups = Array.from(familyMap.values())
-    .sort((a, b) => b.sampleCount - a.sampleCount || a.family.localeCompare(b.family))
-    .map((f) => ({
-      family: f.family,
-      sampleCount: f.sampleCount,
-      tiers: THINKING_TIER_ORDER.filter((t) => f.tierMap.has(t)).map((t) => ({
-        tier: t,
-        tierKey: t === '未標示' ? 'unknown' : t,
-        ...summarizeSpeedGroup(f.tierMap.get(t)),
-      })),
-    }));
-  const availableFamilies = familyGroups.map((g) => ({ family: g.family, sampleCount: g.sampleCount }));
 
   return {
-    totalSamples: windowSteps.length,
+    totalSamples,
     lengthBucket,
     byDate: {
       selectedModelId,
@@ -1156,12 +1591,29 @@ export function aggregateSpeedAnalysis(
   };
 }
 
+const pricingRuleCache = new Map();
+
 /**
  * Estimates API-equivalent USD cost from token counts using official per-1M token pricing.
  */
 export function estimateModelCostUsd({ modelId = '', modelLabel = '', inputTokens = 0, cacheReadTokens = 0, outputTokens = 0 }) {
-  const key = `${modelLabel} ${modelId}`.toLowerCase();
-  const rule = MODEL_PRICING_RULES.find((r) => r.match(key));
+  const def = DEFAULT_PRICING_BY_MODEL_ID.get(modelId);
+  let rule;
+  if (def !== undefined && def.label === modelLabel) {
+    rule = def.rule;
+  } else {
+    let byModel = pricingRuleCache.get(modelLabel);
+    rule = byModel !== undefined ? byModel.get(modelId) : undefined;
+    if (rule === undefined) {
+      rule = findModelPricingRule(modelId, modelLabel);
+      if (pricingRuleCache.size >= 256) pricingRuleCache.clear();
+      if (!byModel) {
+        byModel = new Map();
+        pricingRuleCache.set(modelLabel, byModel);
+      }
+      if (byModel.size < 256) byModel.set(modelId, rule);
+    }
+  }
   if (!rule) return null;
   const usd =
     (toFiniteNumber(inputTokens) * rule.input +
@@ -1180,29 +1632,59 @@ export const HEATMAP_SLOT_LABELS = Object.freeze(
   })
 );
 
+const hmTokensArr = new Float64Array(84);
+const hmCallsArr = new Int32Array(84);
+const hmTtftCounts = new Int32Array(84);
+const hmTtftBufs = Array.from({ length: 84 }, () => new Float64Array(128));
+
 export function aggregateUsageHeatmap(
   conversationStepsList,
   { cutoffMs, nowMs, tzOffsetMin = -new Date().getTimezoneOffset() } = {}
 ) {
-  const buckets = Array.from({ length: 7 }, () =>
-    Array.from({ length: 12 }, () => ({ tokens: 0, calls: 0, ttftSecs: [] }))
-  );
+  const tzOffsetMs = tzOffsetMin * 60_000;
+  hmTokensArr.fill(0);
+  hmCallsArr.fill(0);
+  hmTtftCounts.fill(0);
 
-  for (const steps of conversationStepsList || []) {
-    for (const s of steps || []) {
-      if (!Number.isFinite(s?.ts) || s.ts < cutoffMs || s.ts > nowMs) continue;
-      const shifted = new Date(s.ts + tzOffsetMin * 60_000);
-      const day = shifted.getUTCDay();
-      const slot = Math.min(11, Math.floor(shifted.getUTCHours() / 2));
-      const cell = buckets[day][slot];
-      const stepTotal =
-        toFiniteNumber(s.inputTokens) +
-        toFiniteNumber(s.cacheReadTokens) +
-        toFiniteNumber(s.outputTokens);
-      cell.tokens += stepTotal;
-      cell.calls += 1;
-      if (Number.isFinite(s.ttftMs)) {
-        cell.ttftSecs.push(s.ttftMs / 1000);
+  if (conversationStepsList) {
+    for (let c = 0; c < conversationStepsList.length; c++) {
+      const steps = conversationStepsList[c];
+      if (!steps) continue;
+      for (let i = 0; i < steps.length; i++) {
+        const s = steps[i];
+        const ts = s?.ts;
+        if (typeof ts !== 'number' || ts - ts !== 0 || ts < cutoffMs || ts > nowMs) continue;
+        const shifted = ts + tzOffsetMs;
+        const dayIdx = Math.floor(shifted / 86_400_000);
+        const day = (((dayIdx + 4) % 7) + 7) % 7;
+        const msInDay = shifted - dayIdx * 86_400_000;
+        let slot = (msInDay / 7_200_000) | 0;
+        if (slot > 11) slot = 11;
+        else if (slot < 0) slot = 0;
+
+        const idx = day * 12 + slot;
+        const vIn = s.inputTokens;
+        const inTok = typeof vIn === 'number' ? (vIn - vIn === 0 ? vIn : 0) : toFiniteNumber(vIn);
+        const vCr = s.cacheReadTokens;
+        const crTok = typeof vCr === 'number' ? (vCr - vCr === 0 ? vCr : 0) : toFiniteNumber(vCr);
+        const vOut = s.outputTokens;
+        const outTok = typeof vOut === 'number' ? (vOut - vOut === 0 ? vOut : 0) : toFiniteNumber(vOut);
+        hmTokensArr[idx] += inTok + crTok + outTok;
+        hmCallsArr[idx] += 1;
+
+        const ttftMs = s.ttftMs;
+        if (typeof ttftMs === 'number' && ttftMs - ttftMs === 0) {
+          const cnt = hmTtftCounts[idx];
+          let buf = hmTtftBufs[idx];
+          if (cnt >= buf.length) {
+            const next = new Float64Array(buf.length * 2);
+            next.set(buf);
+            buf = next;
+            hmTtftBufs[idx] = buf;
+          }
+          buf[cnt] = ttftMs;
+          hmTtftCounts[idx] = cnt + 1;
+        }
       }
     }
   }
@@ -1214,26 +1696,31 @@ export function aggregateUsageHeatmap(
   let ttftMin = Infinity;
   let ttftMax = -Infinity;
 
-  const matrix = buckets.map((row) =>
-    row.map((cell) => {
-      const medianTtftSec = roundOrNull(computeMedian(cell.ttftSecs), 2);
-      if (cell.calls > 0) {
-        if (cell.tokens < tokMin) tokMin = cell.tokens;
-        if (cell.tokens > tokMax) tokMax = cell.tokens;
-        if (cell.calls < callMin) callMin = cell.calls;
-        if (cell.calls > callMax) callMax = cell.calls;
+  const matrix = new Array(7);
+  for (let d = 0; d < 7; d++) {
+    const row = new Array(12);
+    const baseIdx = d * 12;
+    for (let s = 0; s < 12; s++) {
+      const idx = baseIdx + s;
+      const calls = hmCallsArr[idx];
+      const tokVal = hmTokensArr[idx];
+      const tokens = Math.round(tokVal);
+      const tCnt = hmTtftCounts[idx];
+      const medianTtftSec = tCnt > 0 ? roundOrNull(medianFloatBuf(hmTtftBufs[idx], tCnt) / 1000, 2) : null;
+      if (calls > 0) {
+        if (tokVal < tokMin) tokMin = tokVal;
+        if (tokVal > tokMax) tokMax = tokVal;
+        if (calls < callMin) callMin = calls;
+        if (calls > callMax) callMax = calls;
       }
       if (medianTtftSec !== null) {
         if (medianTtftSec < ttftMin) ttftMin = medianTtftSec;
         if (medianTtftSec > ttftMax) ttftMax = medianTtftSec;
       }
-      return {
-        tokens: Math.round(cell.tokens),
-        calls: cell.calls,
-        medianTtftSec,
-      };
-    })
-  );
+      row[s] = { tokens, calls, medianTtftSec };
+    }
+    matrix[d] = row;
+  }
 
   return {
     dayLabels: [...HEATMAP_DAY_LABELS],
@@ -1256,58 +1743,76 @@ export function aggregateModelUsage(conversationStepsList, { cutoffMs, nowMs, mo
   let totalTokens = 0;
   let conversationCount = 0;
 
-  for (const steps of conversationStepsList || []) {
-    let matchedConv = false;
-    for (const s of steps || []) {
-      if (!Number.isFinite(s?.ts) || s.ts < cutoffMs || s.ts > nowMs) continue;
-      matchedConv = true;
-      const modelId = String(s.modelId || 'Unknown');
-      const inputTokens = toFiniteNumber(s.inputTokens);
-      const cacheReadTokens = toFiniteNumber(s.cacheReadTokens);
-      const outputTokens = toFiniteNumber(s.outputTokens);
-      const stepTotal = inputTokens + cacheReadTokens + outputTokens;
+  let lastModelId = undefined;
+  let lastBucket = null;
 
-      let bucket = byModel.get(modelId);
-      if (!bucket) {
-        bucket = {
-          modelId,
-          modelLabel: resolveModelDisplayName(modelId, modelCatalog),
-          calls: 0,
-          inputTokens: 0,
-          cacheReadTokens: 0,
-          outputTokens: 0,
-          totalTokens: 0,
-        };
-        byModel.set(modelId, bucket);
+  if (conversationStepsList) {
+    for (let c = 0; c < conversationStepsList.length; c++) {
+      const steps = conversationStepsList[c];
+      if (!steps) continue;
+      let matchedConv = false;
+      for (let i = 0; i < steps.length; i++) {
+        const s = steps[i];
+        const ts = s?.ts;
+        if (typeof ts !== 'number' || !Number.isFinite(ts) || ts < cutoffMs || ts > nowMs) continue;
+        matchedConv = true;
+        const modelId = s.modelId ? String(s.modelId) : 'Unknown';
+        const vIn = s.inputTokens;
+        const inputTokens = typeof vIn === 'number' ? (vIn - vIn === 0 ? vIn : 0) : toFiniteNumber(vIn);
+        const vCr = s.cacheReadTokens;
+        const cacheReadTokens = typeof vCr === 'number' ? (vCr - vCr === 0 ? vCr : 0) : toFiniteNumber(vCr);
+        const vOut = s.outputTokens;
+        const outputTokens = typeof vOut === 'number' ? (vOut - vOut === 0 ? vOut : 0) : toFiniteNumber(vOut);
+        const stepTotal = inputTokens + cacheReadTokens + outputTokens;
+
+        let bucket;
+        if (modelId === lastModelId) {
+          bucket = lastBucket;
+        } else {
+          bucket = byModel.get(modelId);
+          if (!bucket) {
+            bucket = {
+              modelId,
+              modelLabel: resolveModelDisplayName(modelId, modelCatalog),
+              calls: 0,
+              inputTokens: 0,
+              cacheReadTokens: 0,
+              outputTokens: 0,
+              totalTokens: 0,
+            };
+            byModel.set(modelId, bucket);
+          }
+          lastModelId = modelId;
+          lastBucket = bucket;
+        }
+        bucket.calls += 1;
+        bucket.inputTokens += inputTokens;
+        bucket.cacheReadTokens += cacheReadTokens;
+        bucket.outputTokens += outputTokens;
+        bucket.totalTokens += stepTotal;
+
+        totalCalls += 1;
+        totalTokens += stepTotal;
       }
-      bucket.calls += 1;
-      bucket.inputTokens += inputTokens;
-      bucket.cacheReadTokens += cacheReadTokens;
-      bucket.outputTokens += outputTokens;
-      bucket.totalTokens += stepTotal;
-
-      totalCalls += 1;
-      totalTokens += stepTotal;
+      if (matchedConv) conversationCount += 1;
     }
-    if (matchedConv) conversationCount += 1;
   }
 
   let estimatedCostSum = 0;
   let hasEstimatedCost = false;
-  const models = Array.from(byModel.values())
-    .sort((a, b) => b.totalTokens - a.totalTokens || b.calls - a.calls || a.modelLabel.localeCompare(b.modelLabel))
-    .map((m) => {
-      const estimatedCostUsd = estimateModelCostUsd(m);
-      if (estimatedCostUsd !== null) {
-        estimatedCostSum += estimatedCostUsd;
-        hasEstimatedCost = true;
-      }
-      return {
-        ...m,
-        sharePct: totalTokens > 0 ? Math.round((m.totalTokens / totalTokens) * 1000) / 10 : 0,
-        estimatedCostUsd,
-      };
-    });
+  const models = Array.from(byModel.values()).sort(
+    (a, b) => b.totalTokens - a.totalTokens || b.calls - a.calls || a.modelLabel.localeCompare(b.modelLabel)
+  );
+  for (let i = 0; i < models.length; i++) {
+    const m = models[i];
+    const estimatedCostUsd = estimateModelCostUsd(m);
+    if (estimatedCostUsd !== null) {
+      estimatedCostSum += estimatedCostUsd;
+      hasEstimatedCost = true;
+    }
+    m.sharePct = totalTokens > 0 ? Math.round((m.totalTokens / totalTokens) * 1000) / 10 : 0;
+    m.estimatedCostUsd = estimatedCostUsd;
+  }
 
   return {
     totalTokens,
@@ -1319,17 +1824,31 @@ export function aggregateModelUsage(conversationStepsList, { cutoffMs, nowMs, mo
 }
 
 function parseTrajectoryList(allTrajRes) {
-  const summaries = allTrajRes?.trajectorySummaries || {};
-  return Object.entries(summaries)
-    .map(([id, item]) => ({
-      id,
-      title: String(item?.summary || '未命名對話'),
-      isUntitled: !item?.summary,
-      stepCount: toFiniteNumber(item?.stepCount),
-      status: String(item?.status || ''),
-      lastModifiedTime: String(item?.lastModifiedTime || ''),
-    }))
-    .sort((a, b) => Date.parse(b.lastModifiedTime || 0) - Date.parse(a.lastModifiedTime || 0));
+  const summaries = allTrajRes?.trajectorySummaries;
+  if (!summaries || typeof summaries !== 'object') return [];
+  const pairs = [];
+  for (const id in summaries) {
+    if (!Object.prototype.hasOwnProperty.call(summaries, id)) continue;
+    const item = summaries[id];
+    const lastModifiedTime = String(item?.lastModifiedTime || '');
+    pairs.push([
+      {
+        id,
+        title: String(item?.summary || '未命名對話'),
+        isUntitled: !item?.summary,
+        stepCount: toFiniteNumber(item?.stepCount),
+        status: String(item?.status || ''),
+        lastModifiedTime,
+      },
+      lastModifiedTime ? fastIsoMs(lastModifiedTime) : 0,
+    ]);
+  }
+  pairs.sort((a, b) => (b[1] || 0) - (a[1] || 0));
+  const out = new Array(pairs.length);
+  for (let i = 0; i < pairs.length; i++) {
+    out[i] = pairs[i][0];
+  }
+  return out;
 }
 
 /**
@@ -1376,7 +1895,7 @@ export function resolveActiveConversation(
     const newerConv = list.find((c) => {
       if (c.id === panelId) return false;
       if (c.status === 'CASCADE_RUN_STATUS_RUNNING') return true;
-      const modMs = Date.parse(c.lastModifiedTime || 0);
+      const modMs = c.lastModifiedTime ? fastIsoMs(c.lastModifiedTime) : 0;
       return Number.isFinite(modMs) && lastPanelSeenAt > 0 && modMs > lastPanelSeenAt;
     });
     if (!newerConv && panelConv) {
@@ -1524,10 +2043,14 @@ export function createTelemetryService({
       getConversationList(nowMs),
     ]);
 
-    const candidates = conversations.filter((c) => {
-      const modMs = Date.parse(c.lastModifiedTime || '');
-      return !Number.isFinite(modMs) || modMs >= cutoffMs;
-    });
+    const candidates = [];
+    for (let i = 0; i < conversations.length; i++) {
+      const c = conversations[i];
+      const modMs = c.lastModifiedTime ? fastIsoMs(c.lastModifiedTime) : NaN;
+      if (!Number.isFinite(modMs) || modMs >= cutoffMs) {
+        candidates.push(c);
+      }
+    }
 
     const stepsLists = [];
     const toFetch = [];

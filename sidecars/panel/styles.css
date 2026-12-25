@@ -359,6 +359,7 @@ select {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  contain: layout style;
 }
 
 .card-head {
@@ -826,6 +827,7 @@ select {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  contain: layout style;
 }
 
 .dist-head {
@@ -929,6 +931,7 @@ select {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  contain: layout style;
 }
 
 .heatmap-empty {
@@ -1123,6 +1126,7 @@ select {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  contain: layout style;
 }
 
 .speed-item-head {

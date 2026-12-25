@@ -19,9 +19,14 @@ import { createStandaloneTicketStore, createTelemetryService } from './metrics.m
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SETTINGS_PATH = join(__dirname, 'settings.json');
 const NO_STORE = { 'Cache-Control': 'no-store, no-cache, must-revalidate' };
+const assetCache = new Map();
 
 function readAsset(filename) {
-  return readFileSync(join(__dirname, filename), 'utf-8');
+  let hit = assetCache.get(filename);
+  if (hit !== undefined) return hit;
+  hit = readFileSync(join(__dirname, filename), 'utf-8');
+  assetCache.set(filename, hit);
+  return hit;
 }
 
 const DEFAULT_OVERLAY_POSITION = { mode: 'auto', rightMargin: 244, topOffset: 4 };
@@ -92,22 +97,31 @@ function loadSettings() {
 }
 
 let currentSettings = loadSettings();
+let i18nMetaCacheKey = '';
+let i18nMetaCacheVal = null;
 
 function resolveI18nMeta(clientLocaleOverride = '') {
   const detectedAppLocale = detectAntigravityAppLocale();
+  const cLoc = clientLocaleOverride || currentSettings.detectedClientLocale;
+  const cacheKey = `${currentSettings.uiLocale}|${detectedAppLocale.locale}|${detectedAppLocale.source}|${cLoc}`;
+  if (i18nMetaCacheVal && i18nMetaCacheKey === cacheKey) {
+    return i18nMetaCacheVal;
+  }
   const effectiveLocale = resolveEffectiveLocale({
     uiLocalePref: currentSettings.uiLocale,
     appLocale: detectedAppLocale,
-    clientLocale: clientLocaleOverride || currentSettings.detectedClientLocale,
+    clientLocale: cLoc,
   });
   const catalog = loadLocaleCatalog(effectiveLocale);
   const fallbackCatalog = loadLocaleCatalog('en');
-  return {
+  i18nMetaCacheKey = cacheKey;
+  i18nMetaCacheVal = {
     uiLocale: currentSettings.uiLocale,
     detectedAppLocale,
     effectiveLocale,
     overlayLabels: buildOverlayLabels(catalog, fallbackCatalog),
   };
+  return i18nMetaCacheVal;
 }
 
 function saveSettings(patch) {
@@ -141,6 +155,9 @@ function saveSettings(patch) {
 }
 
 const app = new SidecarApp();
+const cachedHtmlAsset = readAsset('index.html');
+const cachedCssAsset = readAsset('styles.css');
+const cachedJsAsset = readAsset('app.js');
 const telemetryService = createTelemetryService({
   initialTrackedBucketId: currentSettings.trackedBucketId,
 });
@@ -191,6 +208,9 @@ function sendJson(res, status, body) {
   res.end(payload);
 }
 
+let i18nApiCacheKey = '';
+let i18nApiCacheVal = null;
+
 const apiHandlers = {
   '/api/snapshot': async (data) => {
     const snap = await telemetryService.getSnapshot({
@@ -233,9 +253,14 @@ const apiHandlers = {
           appLocale: detectedAppLocale,
           clientLocale: clientLocale || currentSettings.detectedClientLocale,
         });
+    const cacheKey = `${locale}|${currentSettings.uiLocale}|${detectedAppLocale.locale}|${detectedAppLocale.source}`;
+    if (i18nApiCacheVal && i18nApiCacheKey === cacheKey) {
+      return i18nApiCacheVal;
+    }
     const messages = loadLocaleCatalog(locale);
     const fallbackMessages = loadLocaleCatalog('en');
-    return {
+    i18nApiCacheKey = cacheKey;
+    i18nApiCacheVal = {
       locale,
       uiLocale: currentSettings.uiLocale,
       detectedAppLocale,
@@ -243,6 +268,7 @@ const apiHandlers = {
       messages,
       fallbackMessages,
     };
+    return i18nApiCacheVal;
   },
   '/api/usage-distribution': async (data) =>
     telemetryService.getUsageDistribution({
@@ -474,17 +500,17 @@ for (const sig of ['exit', 'SIGINT', 'SIGTERM']) {
   });
 }
 
-app.page('/', () => new Response(readAsset('index.html'), {
+app.page('/', () => new Response(cachedHtmlAsset, {
   contentType: 'text/html; charset=utf-8',
   headers: NO_STORE,
 }));
 
-app.page('/styles.css', () => new Response(readAsset('styles.css'), {
+app.page('/styles.css', () => new Response(cachedCssAsset, {
   contentType: 'text/css; charset=utf-8',
   headers: NO_STORE,
 }));
 
-app.page('/app.js', () => new Response(readAsset('app.js'), {
+app.page('/app.js', () => new Response(cachedJsAsset, {
   contentType: 'application/javascript; charset=utf-8',
   headers: NO_STORE,
 }));
