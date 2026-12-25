@@ -16,6 +16,22 @@ function readAsset(filename) {
 }
 
 const DEFAULT_OVERLAY_POSITION = { mode: 'auto', rightMargin: 244, topOffset: 4 };
+const DEFAULT_UI_THEME = { overlay: 'auto', panel: 'auto' };
+
+function normalizeThemeMode(val) {
+  return val === 'light' || val === 'dark' || val === 'auto' ? val : 'auto';
+}
+
+function normalizeUiTheme(raw) {
+  return {
+    overlay: normalizeThemeMode(raw?.overlay),
+    panel: normalizeThemeMode(raw?.panel),
+  };
+}
+
+function normalizeDetectedAppTheme(val) {
+  return val === 'light' || val === 'dark' ? val : '';
+}
 
 function normalizeOverlayPosition(raw) {
   const mode = raw?.mode === 'manual' ? 'manual' : 'auto';
@@ -35,11 +51,15 @@ function loadSettings() {
     return {
       trackedBucketId: String(parsed?.trackedBucketId || '').trim(),
       overlayPosition: normalizeOverlayPosition(parsed?.overlayPosition),
+      uiTheme: normalizeUiTheme(parsed?.uiTheme),
+      detectedAppTheme: normalizeDetectedAppTheme(parsed?.detectedAppTheme),
     };
   } catch {
     return {
       trackedBucketId: '',
       overlayPosition: { ...DEFAULT_OVERLAY_POSITION },
+      uiTheme: { ...DEFAULT_UI_THEME },
+      detectedAppTheme: '',
     };
   }
 }
@@ -54,11 +74,16 @@ function saveSettings(patch) {
     overlayPosition: patch?.overlayPosition !== undefined
       ? normalizeOverlayPosition(patch.overlayPosition)
       : currentSettings.overlayPosition,
+    uiTheme: patch?.uiTheme !== undefined
+      ? normalizeUiTheme({ ...currentSettings.uiTheme, ...patch.uiTheme })
+      : currentSettings.uiTheme,
+    detectedAppTheme: patch?.detectedAppTheme !== undefined
+      ? normalizeDetectedAppTheme(patch.detectedAppTheme)
+      : currentSettings.detectedAppTheme,
   };
   try {
     writeFileSync(SETTINGS_PATH, JSON.stringify(currentSettings, null, 2), 'utf-8');
   } catch {
-    // Ignore write failures in read-only environments; in-memory state still works
   }
 }
 
@@ -114,25 +139,64 @@ function sendJson(res, status, body) {
 }
 
 const apiHandlers = {
-  '/api/snapshot': async (data) =>
-    telemetryService.getSnapshot({
+  '/api/snapshot': async (data) => {
+    const snap = await telemetryService.getSnapshot({
       cascadeId: data?.cascadeId || '',
       windowTitle: data?.windowTitle || '',
       source: data?.source || '',
       forceQuota: false,
-    }),
-  '/api/refresh-quota': async (data) =>
-    telemetryService.getSnapshot({
+    });
+    return {
+      ...snap,
+      uiTheme: currentSettings.uiTheme,
+      detectedAppTheme: currentSettings.detectedAppTheme,
+    };
+  },
+  '/api/refresh-quota': async (data) => {
+    const snap = await telemetryService.getSnapshot({
       cascadeId: data?.cascadeId || '',
       windowTitle: data?.windowTitle || '',
       source: data?.source || '',
       forceQuota: true,
-    }),
+    });
+    return {
+      ...snap,
+      uiTheme: currentSettings.uiTheme,
+      detectedAppTheme: currentSettings.detectedAppTheme,
+    };
+  },
   '/api/usage-distribution': async (data) =>
     telemetryService.getUsageDistribution({
       window: data?.window || '24h',
       force: Boolean(data?.force),
     }),
+  '/api/speed-analysis': async (data) =>
+    telemetryService.getSpeedAnalysis({
+      window: data?.window || '24h',
+      lengthBucket: data?.lengthBucket || 'all',
+      dateModelId: data?.dateModelId || '',
+      force: Boolean(data?.force),
+    }),
+  '/api/ui-settings': async (data) => {
+    const action = String(data?.action || 'get');
+    if (action === 'set') {
+      const patch = {};
+      if (data?.uiTheme && typeof data.uiTheme === 'object') {
+        const nextTheme = {};
+        if (data.uiTheme.overlay !== undefined) nextTheme.overlay = normalizeThemeMode(data.uiTheme.overlay);
+        if (data.uiTheme.panel !== undefined) nextTheme.panel = normalizeThemeMode(data.uiTheme.panel);
+        patch.uiTheme = nextTheme;
+      }
+      if (data?.detectedAppTheme !== undefined) {
+        patch.detectedAppTheme = normalizeDetectedAppTheme(data.detectedAppTheme);
+      }
+      saveSettings(patch);
+    }
+    return {
+      uiTheme: currentSettings.uiTheme,
+      detectedAppTheme: currentSettings.detectedAppTheme,
+    };
+  },
   '/api/tracked-quota': async (data) => {
     const trackedBucketId = telemetryService.setTrackedBucketId(data?.bucketId || '');
     saveSettings({ trackedBucketId });

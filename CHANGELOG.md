@@ -4,6 +4,33 @@ All notable changes to **Antigravity Context & Token Meter** are documented in t
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0] - 2026-12-25
+
+### Added
+
+- **頂層 4 分頁隔離架構（`sidecars/panel/index.html`、`app.js`、`styles.css`）**：
+  - 新增等寬 4 分頁切換列（`即時監控` / `用量統計` / `速度對比` / `外掛設定`），採惰性載入與分頁範圍 30 秒輪詢，降低待機背景 RPC 請求。
+- **詳細上下文組成拆解（`sidecars/panel/metrics.mjs`、`index.html`、`app.js`、`styles.css`）**：
+  - 於 `即時監控` 的 `#contextCard` 內新增「上下文組成拆解」`<details>` 區塊，實作 2 大層（常駐底座 / 動態增長）× 10 主分類與 2 組可展開子項（`工具定義`、`工具結果`）。
+  - 優先採用 `GetCascadeTrajectory` 的 `generatorMetadata.chatModel.chatStartMetadata.contextWindowMetadata.tokenBreakdown` 與 `messagePrompts` 真實欄位；缺省時退回活動步驟字元估算（CJK / 英文分段）並對齊最新 `inputTokens + cacheReadTokens` 總量校準（溢出等比縮放、不足歸入底座殘差），確保加總為 100%。
+  - 保留既有 `analyzeTrajectory()` 所有核心指標計算結果不變，且零新增 RPC 呼叫。
+- **速度對比分析分頁（`sidecars/panel/metrics.mjs`、`main.mjs`、`index.html`、`app.js`）**：
+  - 新增共用單步解析 `parsePlannerStepMetrics` 與速度分析純函式（`computeMedian`、`matchesLengthBucket`、`parseModelFamilyAndTier`、`aggregateSpeedAnalysis`），以及 `/api/speed-analysis` 端點。
+  - 支援 5 檔時間視窗（`5小時 / 1天 / 7天 / 14天 / 30天`）、4 檔輸出長度分桶（`全部 / 短 <500 / 中 500–2k / 長 >2k`）與 3 種中位數視角（`按日期`含今日 vs 近 7 天基準差、`按路由`嚴格區分 `modelId`、`按思考層級`強調總耗時與 TTFT 中位數），`n < 5` 自動標示「樣本不足」。
+- **雙主題設定與自動偵測（`sidecars/panel/main.mjs`、`app.js`、`styles.css`、`overlay.ps1`）**：
+  - 新增 `外掛設定` 分頁與 `/api/ui-settings` 端點，支援「懸浮列顏色」與「側邊欄顏色」獨立切換（`淺色` / `深色` / `隨應用`，預設皆為 `隨應用`）並持久化於 `settings.json`。
+  - 側邊欄偵測宿主 `--background` 亮度並監聽變動同步回報；Windows 懸浮列支援三層優先序 `隨應用` 偵測（前景標題列 3 點唯讀像素中位亮度 → 宿主回報主題 → Windows `AppsUseLightTheme`），並補齊深色 `ComboBox` 動態資源畫刷避免展開發白。
+- **擴充 `14 天` 用量統計區間與 API 模型代號（`sidecars/panel/metrics.mjs`、`sidecars/raw.js`）**：
+  - `USAGE_WINDOWS_MS` 新增 `14d` 統計視窗；`raw.js` 補齊 API Key 模型代號（`M461`–`M468`、`M37`）與修正 `M669`（`Gemini Helium (Orchestrator)`）。
+- **新增服務條款合規最高準則（`AGENTS.md`）**：明確記錄本專案僅限本機 loopback 唯讀 RPC、零憑證擷取與零執行環境修補之合規檢核標準。
+
+### Changed
+
+- **重整 `即時監控` 與 `用量統計` 資訊配置**：
+  - 將 `[監控對話]` 下拉列移入 `#contextCard` 最上方，納入左側色彩邊線範圍。
+  - 「各模型用量分佈」移至 `用量統計` 分頁，時間切換獨立成單獨一列（5 檔）；未快取輸入比照上下文視窗做橘色強化（長條左側 + 下方明細）；單模型 USD 金額估算自下方明細移至右上角總計／占比同行。
+- **擴充單元測試與 DryRun 檢驗**：`metrics.test.mjs` 擴充至 `17` 項全數通過；`overlay.ps1 -DryRun` 驗證新增具名元素與雙主題切換無例外。
+
 ## [0.4.2] - 2026-12-20
 
 ### Fixed
@@ -81,7 +108,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - 提供上下文視窗使用率與燈號（`< 80k` / `80k–140k` / `>= 140k`）、最新及加權平均輸出速度（`TPS` / `TTFT`）、快取命中率、近期 12 筆請求明細、60 秒配額快取及自動對話追隨。
 - **雙介面與測試驗證**：提供原生右側輔助面板與 Windows WPF 桌面懸浮膠囊／下拉選單（`overlay.ps1`），並附帶 `metrics.test.mjs` 單元測試與 `overlay.ps1 -DryRun` 驗證腳本。
 
-[0.4.2]: https://github.com/kermit548/Antigravity-Context-Meter/compare/v0.4.1...HEAD
+[1.0.0]: https://github.com/kermit548/Antigravity-Context-Meter/compare/v0.4.2...HEAD
+[0.4.2]: https://github.com/kermit548/Antigravity-Context-Meter/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/kermit548/Antigravity-Context-Meter/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/kermit548/Antigravity-Context-Meter/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/kermit548/Antigravity-Context-Meter/compare/v0.2.0...v0.3.0

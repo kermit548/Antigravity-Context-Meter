@@ -1,4 +1,4 @@
-# Antigravity 上下文與 token 用量面板（v0.4.2）
+# Antigravity 上下文與 token 用量面板（v1.0.0）
 
 **語言 / Language**：繁體中文 | [English](Readme-EN.md)
 
@@ -57,9 +57,9 @@
 - **配額節流與對話追隨**：
   - 配額查詢內建 60 秒快取 TTL 與 5 秒手動重新整理冷卻時間。
   - 依序透過明確指定 ID、視窗標題比對、面板心跳與執行中狀態自動追隨目前作用中對話；手動重新整理時同步清除軌跡快取。
-- **跨對話各模型用量分佈與 API 等效金額換算（v0.2.0–v0.3.0）**：
-  - 支援 `5 小時`、`24 小時`、`7 天`、`30 天` 區間聚合本機留存對話的各模型消耗（依總 Token 由多到少排序，統計呼叫次數、未快取輸入、快取讀取與輸出），並以 `(lastModifiedTime, stepCount)` 快取對話步驟以降低重複 RPC 負載。
-  - 內建官方 API 定價換算（Gemini 4 / 3 / 2.5 與 Claude Opus / Sonnet），於明細列追加 `相當於 $X.XX USD`。
+- **跨對話各模型用量分佈與 API 等效金額換算（v0.2.0–v1.0.0）**：
+  - 支援 `5 小時`、`1 天`、`7 天`、`14 天`、`30 天` 區間聚合本機留存對話的各模型消耗（依總 Token 由多到少排序，統計呼叫次數、未快取輸入、快取讀取與輸出），並以 `(lastModifiedTime, stepCount)` 快取對話步驟以降低重複 RPC 負載。
+  - 內建官方 API 定價換算（Gemini 4 / 3 / 2.5 與 Claude Opus / Sonnet），於右上角總計與占比同行顯示等效金額（`$X.XX`）。
 - **雙邊同步鎖定追蹤配額（v0.3.0 新增）**：
   - 支援於右側面板釘選特定配額池，或於 Windows 懸浮選單切換追蹤目標（含自動追蹤最低與指定池找不到時之自動降級），並持久化儲存於 `sidecars/panel/settings.json`。
 - **作用域區隔、懸浮列自動對齊與模型目錄獨立化（v0.4.0 新增）**：
@@ -71,6 +71,12 @@
 - **修正功能錯位與跨環境點選穩定性（v0.4.2 修正）**：
   - 右側欄改以搜尋框 `Context Meter` 開啟並排除 Google 網頁搜尋；遠端對話自動降級為 `127.0.0.1` 單次短效交換碼驗證之 Edge App Mode 獨立停靠視窗。
   - 調升頂部 BFS 深度上限、統一 `DwmGetWindowAttribute` 基準、補齊 Per-Monitor DPI V2 與多螢幕工作區夾緊，並強化「開啟該外掛頁面」穩定度與「懸浮列：開」藍底白字樣式。
+- **4 分頁隔離、上下文組成拆解、速度對比與雙主題設定（v1.0.0 新增）**：
+  - 右側面板升級為 `即時監控` / `用量統計` / `速度對比` / `外掛設定` 4 個頂層分頁（採惰性載入與分頁 30 秒輪詢）；`[監控對話]` 移入 `#contextCard` 最上方並納入左側色條。
+  - 新增「上下文組成拆解」（2 大層 × 10 主類 + 2 組可展開子項），優先解析 `generatorMetadata.tokenBreakdown` 與 `messagePrompts`，缺省時退回字元估算並對齊最新上下文總量校準。
+  - `用量統計` 時間切換獨立一列（5 檔含 `14 天`），未快取輸入採橘色強化（長條左側 + 明細列），金額估算移至右上角總計／占比同行。
+  - 新增 `速度對比`（中位數口徑、4 檔輸出長度分桶、`按日期`含 7 天基準差 / `按路由`嚴格區分 `modelId` / `按思考層級`，`n < 5` 標示樣本不足）。
+  - 新增 `外掛設定`（懸浮列與側邊欄獨立 `淺色 / 深色 / 隨應用` 主題，預設 `隨應用`）並補齊 `overlay.ps1` 深色 `ComboBox` 畫刷與前景標題列像素亮度偵測。
 
 ### 1.2 三層互動介面
 
@@ -78,7 +84,7 @@
 | --- | --- | --- |
 | 桌面懸浮狀態膠囊（紅框） | `sidecars/panel/overlay.ps1` | Windows 原生 WPF 懸浮膠囊，預設自動對齊主對話標題列選項按鈕左側並隨側欄開關動態跟隨，支援右鍵拖曳調整位置並持久化至 `settings.json`，僅在 Antigravity 作用中顯示。即時顯示追蹤配額池百分比與週期（`5h` / `7d`）、上下文使用率、即時 `tok/s` 與累計 Token。 |
 | 精簡資訊下拉面板（橘框） | `sidecars/panel/overlay.ps1` | 左鍵點擊懸浮膠囊展開。支援「自動跟隨目前對話」與手動切換對話選單、追蹤配額池下拉切換、7 項核心數據總覽、`在側邊欄開啟資訊面板`、`重新整理（對話＋額度）`、`定位模式（重設／恢復自動對齊）`、`隱藏懸浮列`，以及 `開啟該外掛頁面`（透過 UIA 自動依序點選 `Plugins` → `Installed` → `Context & Token Meter`）。 |
-| 原生右側輔助面板（`AUX_PANE`） | `sidecars/panel/index.html`、`app.js`、`styles.css` | 整合於 Antigravity 右側邊欄的完整儀表板，提供懸浮列開關、對話切換、上下雙色作用域分隔（目前對話範圍 vs. 整個帳號範圍）、上下文進度與快取拆解條、最近 12 步請求明細表、各模型 `5h` 與每週配額重置倒數及 `追蹤` 釘選鈕，以及 `5 小時` / `24 小時` / `7 天` / `30 天` 各模型用量分佈與單模型／區間總 USD 換算。 |
+| 原生右側輔助面板（`AUX_PANE`） | `sidecars/panel/index.html`、`app.js`、`styles.css` | 整合於 Antigravity 右側邊欄的 4 分頁儀表板（`即時監控` / `用量統計` / `速度對比` / `外掛設定`），提供懸浮列開關、雙主題切換、上下文進度／快取拆解／10 類上下文組成拆解、最近 12 步明細表、官方配額池重置倒數與追蹤釘選、5 檔各模型用量分佈（未快取橘色強化、金額移至右上角），以及中位數速度對比分析。 |
 
 ### 1.3 儲存庫目錄結構
 
@@ -86,7 +92,7 @@
 Antigravity-Context-Meter/
 ├── .gitignore
 ├── plugin.json                 # Antigravity 外掛清單
-├── CHANGELOG.md                # 版本更新歷程（v0.1.0–v0.4.2）
+├── CHANGELOG.md                # 版本更新歷程（v0.1.0–v1.0.0）
 ├── Readme.md                   # 繁體中文說明文件
 ├── Readme-EN.md                # 英文說明文件
 ├── assets/
@@ -99,7 +105,7 @@ Antigravity-Context-Meter/
         ├── sidecar.json        # Sidecar AUX_PANE 宣告
         ├── main.mjs            # Node.js 本機 HTTP 伺服器與 Windows 懸浮列管理
         ├── metrics.mjs         # 127.0.0.1 RPC 客戶端與遙測計算模組
-        ├── metrics.test.mjs    # 12 項核心單元測試
+        ├── metrics.test.mjs    # 17 項核心單元測試
         ├── index.html          # 右側輔助面板頁面
         ├── styles.css          # 面板樣式
         ├── app.js              # 前端輪詢與渲染邏輯
@@ -132,7 +138,7 @@ Antigravity-Context-Meter/
   node --test sidecars/panel/metrics.test.mjs
   powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File sidecars/panel/overlay.ps1 -DryRun
   ```
-  預期輸出為 `12` 項測試全數通過，且 `-DryRun` 輸出 `OVERLAY_DRYRUN_OK`。
+  預期輸出為 `17` 項測試全數通過，且 `-DryRun` 輸出 `OVERLAY_DRYRUN_OK`。
 - **啟用外掛**：通知使用者前往 Antigravity 的 **Plugins > Installed** 啟用 **Context & Token Meter**（若原本已啟用，需先停用再重新啟用或重開 Antigravity 以重新載入 Sidecar）。
 
 ---

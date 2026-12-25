@@ -265,6 +265,51 @@ public static class CmWin32 {
         }
     }
 
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetDC(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+
+    [DllImport("gdi32.dll")]
+    private static extern uint GetPixel(IntPtr hdc, int nXPos, int nYPos);
+
+    public static double SampleTitlebarLuminance(IntPtr hwnd, int winLeft, int winTop, int winRight, int capLeftPx, int capRightPx) {
+        if (winRight - winLeft < 80) return -1.0;
+        IntPtr hdc = GetDC(IntPtr.Zero);
+        if (hdc == IntPtr.Zero) return -1.0;
+        try {
+            int y = winTop + 18;
+            int[] candidates = new int[] {
+                winLeft + 220,
+                (winLeft + winRight) / 2,
+                winRight - 220,
+                winLeft + 140,
+                winLeft + 340
+            };
+            double[] samples = new double[3];
+            int count = 0;
+            foreach (int x in candidates) {
+                if (count >= 3) break;
+                if (x <= winLeft + 12 || x >= winRight - 12) continue;
+                if (capRightPx > capLeftPx && x >= capLeftPx - 12 && x <= capRightPx + 12) continue;
+                uint pixel = GetPixel(hdc, x, y);
+                if (pixel == 0xFFFFFFFF) continue;
+                int r = (int)(pixel & 0xFF);
+                int g = (int)((pixel >> 8) & 0xFF);
+                int b = (int)((pixel >> 16) & 0xFF);
+                samples[count++] = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0;
+            }
+            if (count == 0) return -1.0;
+            Array.Sort(samples, 0, count);
+            return count == 2 ? (samples[0] + samples[1]) / 2.0 : samples[count / 2];
+        } catch {
+            return -1.0;
+        } finally {
+            ReleaseDC(IntPtr.Zero, hdc);
+        }
+    }
+
     public static int GetForegroundInfo(out IntPtr hwnd, out string procName) {
         hwnd = GetForegroundWindow();
         procName = "";
@@ -513,7 +558,7 @@ $capsuleXaml = @'
     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
       <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,9,0">
         <Grid Width="16" Height="16" Margin="0,0,4,0">
-          <Ellipse Width="12" Height="12" Stroke="#E2E8F0" StrokeThickness="2.2" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          <Ellipse x:Name="QuotaTrackRing" Width="12" Height="12" Stroke="#E2E8F0" StrokeThickness="2.2" HorizontalAlignment="Center" VerticalAlignment="Center"/>
           <Path x:Name="QuotaRing" Stroke="#10B981" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
         </Grid>
         <TextBlock x:Name="QuotaPctText" Text="--%" FontSize="11.5" FontWeight="SemiBold" Foreground="#1E293B" VerticalAlignment="Center"/>
@@ -521,19 +566,19 @@ $capsuleXaml = @'
       </StackPanel>
       <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,9,0">
         <Grid Width="16" Height="16" Margin="0,0,4,0">
-          <Ellipse Width="12" Height="12" Stroke="#E2E8F0" StrokeThickness="2.2" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          <Ellipse x:Name="CtxTrackRing" Width="12" Height="12" Stroke="#E2E8F0" StrokeThickness="2.2" HorizontalAlignment="Center" VerticalAlignment="Center"/>
           <Path x:Name="CtxRing" Stroke="#0F172A" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
         </Grid>
         <TextBlock x:Name="CtxPctText" Text="--%" FontSize="11.5" FontWeight="SemiBold" Foreground="#1E293B" VerticalAlignment="Center"/>
       </StackPanel>
-      <Border CornerRadius="8" Background="#EEF2FF" Padding="6,2" Margin="0,0,8,0" VerticalAlignment="Center">
+      <Border x:Name="SpeedBadge" CornerRadius="8" Background="#EEF2FF" Padding="6,2" Margin="0,0,8,0" VerticalAlignment="Center">
         <StackPanel Orientation="Horizontal">
-          <TextBlock Text="&#x2605;" FontSize="10" Foreground="#8B5CF6" Margin="0,0,3,0" VerticalAlignment="Center"/>
+          <TextBlock x:Name="SpeedStar" Text="&#x2605;" FontSize="10" Foreground="#8B5CF6" Margin="0,0,3,0" VerticalAlignment="Center"/>
           <TextBlock x:Name="SpeedText" Text="-- tok/s" FontSize="11" FontWeight="SemiBold" Foreground="#334155" VerticalAlignment="Center"/>
         </StackPanel>
       </Border>
       <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-        <TextBlock Text="&#x258D;" FontSize="11" Foreground="#A855F7" Margin="0,0,2,0" VerticalAlignment="Center"/>
+        <TextBlock x:Name="TotalTokBar" Text="&#x258D;" FontSize="11" Foreground="#A855F7" Margin="0,0,2,0" VerticalAlignment="Center"/>
         <TextBlock x:Name="TotalTokText" Text="0" FontSize="11.5" FontWeight="SemiBold" Foreground="#334155" VerticalAlignment="Center"/>
       </StackPanel>
     </StackPanel>
@@ -547,7 +592,27 @@ $menuXaml = @'
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         ShowInTaskbar="False" Topmost="True" ResizeMode="NoResize"
         SizeToContent="WidthAndHeight">
-  <Border CornerRadius="12" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1"
+  <Window.Resources>
+    <SolidColorBrush x:Key="CmComboBgBrush" Color="#F8FAFC"/>
+    <SolidColorBrush x:Key="CmComboFgBrush" Color="#0F172A"/>
+    <SolidColorBrush x:Key="CmComboBorderBrush" Color="#CBD5E1"/>
+    <SolidColorBrush x:Key="{x:Static SystemColors.WindowBrushKey}" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="{x:Static SystemColors.WindowTextBrushKey}" Color="#0F172A"/>
+    <SolidColorBrush x:Key="{x:Static SystemColors.HighlightBrushKey}" Color="#DBEAFE"/>
+    <SolidColorBrush x:Key="{x:Static SystemColors.HighlightTextBrushKey}" Color="#1E3A8A"/>
+    <SolidColorBrush x:Key="{x:Static SystemColors.ControlBrushKey}" Color="#F8FAFC"/>
+    <SolidColorBrush x:Key="{x:Static SystemColors.ControlTextBrushKey}" Color="#0F172A"/>
+    <Style TargetType="{x:Type ComboBox}">
+      <Setter Property="Foreground" Value="{DynamicResource CmComboFgBrush}"/>
+      <Setter Property="Background" Value="{DynamicResource CmComboBgBrush}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource CmComboBorderBrush}"/>
+    </Style>
+    <Style TargetType="{x:Type ComboBoxItem}">
+      <Setter Property="Foreground" Value="{DynamicResource CmComboFgBrush}"/>
+      <Setter Property="Background" Value="{DynamicResource {x:Static SystemColors.WindowBrushKey}}"/>
+    </Style>
+  </Window.Resources>
+  <Border x:Name="MenuRoot" CornerRadius="12" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1"
           Width="256" Padding="8" Margin="6">
     <Border.Effect>
       <DropShadowEffect Color="#000000" BlurRadius="16" ShadowDepth="3" Opacity="0.18"/>
@@ -556,7 +621,7 @@ $menuXaml = @'
       <ComboBox x:Name="MenuConvCombo" DisplayMemberPath="Label" SelectedValuePath="Id"
                 FontSize="11" Margin="2,0,2,5" Padding="6,3"/>
       <TextBlock x:Name="MenuModelHeader" Text="..." FontSize="10.5" FontWeight="SemiBold" Foreground="#64748B" Margin="4,0,4,5" TextTrimming="CharacterEllipsis"/>
-      <Border Background="#F8FAFC" CornerRadius="8" Padding="4">
+      <Border x:Name="MenuStatsBox" Background="#F8FAFC" CornerRadius="8" Padding="4">
         <StackPanel>
           <Grid Margin="4,3">
             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -565,7 +630,7 @@ $menuXaml = @'
           </Grid>
           <ComboBox x:Name="MenuQuotaCombo" DisplayMemberPath="Label" SelectedValuePath="Id"
                     FontSize="10.5" Margin="4,0,4,4" Padding="6,2"/>
-          <Border Background="#E2E8F0" CornerRadius="6" Padding="4,3" Margin="0,1">
+          <Border x:Name="MenuCtxHighlight" Background="#E2E8F0" CornerRadius="6" Padding="4,3" Margin="0,1">
             <Grid>
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <TextBlock x:Name="LblCtx" FontSize="11.5" FontWeight="SemiBold" Foreground="#0F172A"/>
@@ -599,7 +664,7 @@ $menuXaml = @'
           </Grid>
         </StackPanel>
       </Border>
-      <Separator Margin="2,8,2,6" Background="#E2E8F0"/>
+      <Separator x:Name="MenuSeparator" Margin="2,8,2,6" Background="#E2E8F0"/>
       <Button x:Name="BtnMoreInfo" Content="More" HorizontalContentAlignment="Left" Padding="8,6" Margin="0,1"
               Background="#EEF2FF" Foreground="#1D4ED8" BorderThickness="0" FontSize="11.5" FontWeight="SemiBold" Cursor="Hand"/>
       <Button x:Name="BtnRefresh" Content="Refresh" HorizontalContentAlignment="Left" Padding="8,5" Margin="0,1"
@@ -639,6 +704,153 @@ $UiaInteractiveCondition = [System.Windows.Automation.OrCondition]::new([System.
     [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button),
     [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
 ))
+
+$script:brushConverter = [System.Windows.Media.BrushConverter]::new()
+
+function New-HexBrush {
+    param([string]$Hex)
+    return $script:brushConverter.ConvertFromString($Hex)
+}
+
+function Apply-OverlayTheme {
+    param([string]$Theme)
+    $isDark = ($Theme -eq 'dark')
+    if ($isDark) {
+        $capsuleWin.FindName('CapsuleRoot').Background = New-HexBrush '#F2181B22'
+        $capsuleWin.FindName('CapsuleRoot').BorderBrush = New-HexBrush '#334155'
+        $capsuleWin.FindName('QuotaTrackRing').Stroke = New-HexBrush '#334155'
+        $capsuleWin.FindName('CtxTrackRing').Stroke = New-HexBrush '#334155'
+        $capsuleWin.FindName('QuotaPctText').Foreground = New-HexBrush '#F1F5F9'
+        $capsuleWin.FindName('QuotaWinText').Foreground = New-HexBrush '#94A3B8'
+        $capsuleWin.FindName('CtxPctText').Foreground = New-HexBrush '#F1F5F9'
+        $capsuleWin.FindName('SpeedBadge').Background = New-HexBrush '#23293A'
+        $capsuleWin.FindName('SpeedStar').Foreground = New-HexBrush '#A78BFA'
+        $capsuleWin.FindName('SpeedText').Foreground = New-HexBrush '#E2E8F0'
+        $capsuleWin.FindName('TotalTokBar').Foreground = New-HexBrush '#C084FC'
+        $capsuleWin.FindName('TotalTokText').Foreground = New-HexBrush '#E2E8F0'
+
+        $menuWin.FindName('MenuRoot').Background = New-HexBrush '#161922'
+        $menuWin.FindName('MenuRoot').BorderBrush = New-HexBrush '#2B3344'
+        $menuWin.FindName('MenuModelHeader').Foreground = New-HexBrush '#94A3B8'
+        $menuWin.FindName('MenuStatsBox').Background = New-HexBrush '#1F2430'
+        $menuWin.FindName('MenuCtxHighlight').Background = New-HexBrush '#2B3344'
+        $menuWin.FindName('MenuSeparator').Background = New-HexBrush '#2B3344'
+        foreach ($lbl in @('LblQuota','LblCtxHist','LblSpeed','LblTokens','LblCache','LblSteps')) {
+            $menuWin.FindName($lbl).Foreground = New-HexBrush '#CBD5E1'
+        }
+        $menuWin.FindName('LblCtx').Foreground = New-HexBrush '#F8FAFC'
+        foreach ($val in @('ValQuota','ValCtx','ValCtxHist','ValSpeed','ValTokens','ValCache','ValSteps')) {
+            $menuWin.FindName($val).Foreground = New-HexBrush '#F8FAFC'
+        }
+        $menuWin.FindName('BtnMoreInfo').Background = New-HexBrush '#1E3A5F'
+        $menuWin.FindName('BtnMoreInfo').Foreground = New-HexBrush '#93C5FD'
+        $menuWin.FindName('BtnRefresh').Foreground = New-HexBrush '#E2E8F0'
+        $menuWin.FindName('BtnHide').Foreground = New-HexBrush '#94A3B8'
+        $menuWin.FindName('BtnPluginPage').Foreground = New-HexBrush '#94A3B8'
+
+        $menuWin.Resources[[System.Windows.SystemColors]::WindowBrushKey] = New-HexBrush '#1F2430'
+        $menuWin.Resources[[System.Windows.SystemColors]::WindowTextBrushKey] = New-HexBrush '#F1F5F9'
+        $menuWin.Resources[[System.Windows.SystemColors]::HighlightBrushKey] = New-HexBrush '#2563EB'
+        $menuWin.Resources[[System.Windows.SystemColors]::HighlightTextBrushKey] = New-HexBrush '#FFFFFF'
+        $menuWin.Resources[[System.Windows.SystemColors]::ControlBrushKey] = New-HexBrush '#2B3344'
+        $menuWin.Resources[[System.Windows.SystemColors]::ControlTextBrushKey] = New-HexBrush '#F1F5F9'
+        $menuWin.Resources['CmComboBgBrush'] = New-HexBrush '#2B3344'
+        $menuWin.Resources['CmComboFgBrush'] = New-HexBrush '#F1F5F9'
+        $menuWin.Resources['CmComboBorderBrush'] = New-HexBrush '#475569'
+    } else {
+        $capsuleWin.FindName('CapsuleRoot').Background = New-HexBrush '#F6FFFFFF'
+        $capsuleWin.FindName('CapsuleRoot').BorderBrush = New-HexBrush '#D8DEE9'
+        $capsuleWin.FindName('QuotaTrackRing').Stroke = New-HexBrush '#E2E8F0'
+        $capsuleWin.FindName('CtxTrackRing').Stroke = New-HexBrush '#E2E8F0'
+        $capsuleWin.FindName('QuotaPctText').Foreground = New-HexBrush '#1E293B'
+        $capsuleWin.FindName('QuotaWinText').Foreground = New-HexBrush '#64748B'
+        $capsuleWin.FindName('CtxPctText').Foreground = New-HexBrush '#1E293B'
+        $capsuleWin.FindName('SpeedBadge').Background = New-HexBrush '#EEF2FF'
+        $capsuleWin.FindName('SpeedStar').Foreground = New-HexBrush '#8B5CF6'
+        $capsuleWin.FindName('SpeedText').Foreground = New-HexBrush '#334155'
+        $capsuleWin.FindName('TotalTokBar').Foreground = New-HexBrush '#A855F7'
+        $capsuleWin.FindName('TotalTokText').Foreground = New-HexBrush '#334155'
+
+        $menuWin.FindName('MenuRoot').Background = New-HexBrush '#FFFFFF'
+        $menuWin.FindName('MenuRoot').BorderBrush = New-HexBrush '#E2E8F0'
+        $menuWin.FindName('MenuModelHeader').Foreground = New-HexBrush '#64748B'
+        $menuWin.FindName('MenuStatsBox').Background = New-HexBrush '#F8FAFC'
+        $menuWin.FindName('MenuCtxHighlight').Background = New-HexBrush '#E2E8F0'
+        $menuWin.FindName('MenuSeparator').Background = New-HexBrush '#E2E8F0'
+        foreach ($lbl in @('LblQuota','LblCtxHist','LblSpeed','LblTokens','LblCache','LblSteps')) {
+            $menuWin.FindName($lbl).Foreground = New-HexBrush '#334155'
+        }
+        $menuWin.FindName('LblCtx').Foreground = New-HexBrush '#0F172A'
+        foreach ($val in @('ValQuota','ValCtx','ValCtxHist','ValSpeed','ValTokens','ValCache','ValSteps')) {
+            $menuWin.FindName($val).Foreground = New-HexBrush '#0F172A'
+        }
+        $menuWin.FindName('BtnMoreInfo').Background = New-HexBrush '#EEF2FF'
+        $menuWin.FindName('BtnMoreInfo').Foreground = New-HexBrush '#1D4ED8'
+        $menuWin.FindName('BtnRefresh').Foreground = New-HexBrush '#334155'
+        $menuWin.FindName('BtnHide').Foreground = New-HexBrush '#64748B'
+        $menuWin.FindName('BtnPluginPage').Foreground = New-HexBrush '#64748B'
+
+        $menuWin.Resources[[System.Windows.SystemColors]::WindowBrushKey] = New-HexBrush '#FFFFFF'
+        $menuWin.Resources[[System.Windows.SystemColors]::WindowTextBrushKey] = New-HexBrush '#0F172A'
+        $menuWin.Resources[[System.Windows.SystemColors]::HighlightBrushKey] = New-HexBrush '#DBEAFE'
+        $menuWin.Resources[[System.Windows.SystemColors]::HighlightTextBrushKey] = New-HexBrush '#1E3A8A'
+        $menuWin.Resources[[System.Windows.SystemColors]::ControlBrushKey] = New-HexBrush '#F8FAFC'
+        $menuWin.Resources[[System.Windows.SystemColors]::ControlTextBrushKey] = New-HexBrush '#0F172A'
+        $menuWin.Resources['CmComboBgBrush'] = New-HexBrush '#F8FAFC'
+        $menuWin.Resources['CmComboFgBrush'] = New-HexBrush '#0F172A'
+        $menuWin.Resources['CmComboBorderBrush'] = New-HexBrush '#CBD5E1'
+    }
+    if ($state -and $state.ContainsKey('appliedTheme')) {
+        $state.appliedTheme = if ($isDark) { 'dark' } else { 'light' }
+    }
+    if ($state -and $state.ContainsKey('lastCtxStatusLevel')) {
+        $cRing = $capsuleWin.FindName('CtxRing')
+        $lvl = [string]$state.lastCtxStatusLevel
+        $safeColor = if ($isDark) { '#38BDF8' } else { '#0F172A' }
+        $cColor = if ($lvl -eq 'danger') { '#EF4444' } elseif ($lvl -eq 'warn') { '#F59E0B' } else { $safeColor }
+        $cRing.Stroke = New-HexBrush $cColor
+    }
+}
+
+function Get-WindowsAppThemeFallback {
+    try {
+        $val = Get-ItemPropertyValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -Name 'AppsUseLightTheme' -ErrorAction Stop
+        if ([int]$val -eq 0) { return 'dark' }
+        return 'light'
+    } catch {
+        return 'dark'
+    }
+}
+
+function Resolve-EffectiveOverlayTheme {
+    param([bool]$AllowPixelSample = $false)
+    $pref = if ($state.overlayThemePref -in @('light', 'dark', 'auto')) { $state.overlayThemePref } else { 'auto' }
+    if ($pref -eq 'light' -or $pref -eq 'dark') {
+        return $pref
+    }
+    if ($AllowPixelSample -and $state.lastAgHwnd -ne [IntPtr]::Zero -and [CmWin32]::IsWindow($state.lastAgHwnd) -and -not [CmWin32]::IsIconic($state.lastAgHwnd)) {
+        $nowUtc = [DateTime]::UtcNow
+        if (($nowUtc - $state.lastLumSampleAt).TotalMilliseconds -ge 2000) {
+            $state.lastLumSampleAt = $nowUtc
+            $wr = New-Object CmWin32+RECT
+            if ([CmWin32]::GetRect($state.lastAgHwnd, [ref]$wr)) {
+                $scaleX = Get-WindowScaleFromDpi -Hwnd $state.lastAgHwnd
+                $capLeftPx = if ($capsuleWin.IsVisible -and $scaleX -gt 0) { [int][Math]::Round($capsuleWin.Left / $scaleX) } else { 0 }
+                $capRightPx = if ($capsuleWin.IsVisible -and $scaleX -gt 0) { [int][Math]::Round(($capsuleWin.Left + $capsuleWin.ActualWidth) / $scaleX) } else { 0 }
+                $lum = [CmWin32]::SampleTitlebarLuminance($state.lastAgHwnd, $wr.Left, $wr.Top, $wr.Right, $capLeftPx, $capRightPx)
+                $state.lastSampledLum = $lum
+            }
+        }
+        if ($state.lastSampledLum -ge 0.0) {
+            if ($state.lastSampledLum -ge 0.5) { return 'light' }
+            return 'dark'
+        }
+    }
+    if ($state.detectedAppTheme -eq 'light' -or $state.detectedAppTheme -eq 'dark') {
+        return $state.detectedAppTheme
+    }
+    return Get-WindowsAppThemeFallback
+}
 
 if ($DryRun) {
     $testArc = Get-ArcPath -Pct 75
@@ -709,11 +921,23 @@ if ($DryRun) {
     if ($dockOutside.LeftPx -ne 1000 -or $dockOutside.WidthPx -ne 420) { throw "DryRun Compute-StandaloneDockRect outside failed: $($dockOutside.LeftPx),$($dockOutside.WidthPx)" }
     $dockInside = Compute-StandaloneDockRect -AgBoundsPx @{ Left = 0; Top = 0; Width = 1920; Height = 1040 } -WorkAreaPx @{ LeftPx = 0; TopPx = 0; RightPx = 1920; BottomPx = 1040 } -ScaleX 0.5 -PreferredWidthDip 420
     if ($dockInside.WidthPx -ne 840 -or $dockInside.LeftPx -ne 1080) { throw "DryRun Compute-StandaloneDockRect inside 200% DPI failed: $($dockInside.LeftPx),$($dockInside.WidthPx)" }
-    foreach ($m in @('EnablePerMonitorDpiV2', 'GetWindowDpi', 'GetWorkArea', 'SetWindowPos', 'SendUnicodeText', 'SendSelectAllDelete')) {
+    foreach ($m in @('EnablePerMonitorDpiV2', 'GetWindowDpi', 'GetWorkArea', 'SetWindowPos', 'SendUnicodeText', 'SendSelectAllDelete', 'SampleTitlebarLuminance')) {
         if (-not $cmType.GetMethod($m)) {
             throw "DryRun CmWin32 method missing: $m"
         }
     }
+    foreach ($n in @('QuotaTrackRing', 'CtxTrackRing', 'SpeedBadge', 'SpeedStar', 'TotalTokBar')) {
+        if (-not $capsuleWin.FindName($n)) {
+            throw "DryRun capsule named element missing: $n"
+        }
+    }
+    foreach ($n in @('MenuRoot', 'MenuStatsBox', 'MenuCtxHighlight', 'MenuSeparator')) {
+        if (-not $menuWin.FindName($n)) {
+            throw "DryRun menu named element missing: $n"
+        }
+    }
+    Apply-OverlayTheme -Theme 'light'
+    Apply-OverlayTheme -Theme 'dark'
     Write-Output "OVERLAY_DRYRUN_OK"
     exit 0
 }
@@ -766,18 +990,27 @@ $state = @{
     openTimer = $null
     openSeq = $null
     standaloneProc = $null
+    overlayThemePref = 'auto'
+    detectedAppTheme = ''
+    appliedTheme = ''
+    lastCtxStatusLevel = 'safe'
+    lastLumSampleAt = [DateTime]::MinValue
+    lastSampledLum = -1.0
     shuttingDown = $false
 }
 
 function Update-AlignButtonText {
     $btn = $menuWin.FindName('BtnAlignMode')
     if (-not $btn) { return }
+    $isDark = ($state.appliedTheme -eq 'dark')
     if ($state.posMode -eq 'manual') {
         $btn.Content = $labels.alignManual
-        $btn.Foreground = ([System.Windows.Media.BrushConverter]::new()).ConvertFromString('#1D4ED8')
+        $hex = if ($isDark) { '#93C5FD' } else { '#1D4ED8' }
+        $btn.Foreground = New-HexBrush $hex
     } else {
         $btn.Content = $labels.alignAuto
-        $btn.Foreground = ([System.Windows.Media.BrushConverter]::new()).ConvertFromString('#334155')
+        $hex = if ($isDark) { '#E2E8F0' } else { '#334155' }
+        $btn.Foreground = New-HexBrush $hex
     }
 }
 
@@ -851,6 +1084,23 @@ function Update-MenuPosition {
 function Update-UiFromSnapshot {
     param($snap)
     if (-not $snap) { return }
+    if ($snap.uiTheme -and $snap.uiTheme.overlay) {
+        $ov = [string]$snap.uiTheme.overlay
+        if ($ov -in @('light', 'dark', 'auto')) {
+            $state.overlayThemePref = $ov
+        }
+    }
+    if ($null -ne $snap.detectedAppTheme) {
+        $det = [string]$snap.detectedAppTheme
+        if ($det -in @('', 'light', 'dark')) {
+            $state.detectedAppTheme = $det
+        }
+    }
+    $effTheme = Resolve-EffectiveOverlayTheme -AllowPixelSample $capsuleWin.IsVisible
+    if ($effTheme -ne $state.appliedTheme) {
+        Apply-OverlayTheme -Theme $effTheme
+        Update-AlignButtonText
+    }
     $latest = $snap.telemetry.latest
     $totals = $snap.telemetry.sessionTotals
     $quota = $snap.quota
@@ -875,8 +1125,10 @@ function Update-UiFromSnapshot {
     $capsuleWin.FindName('CtxPctText').Text = "$cRound%"
     $cRing = $capsuleWin.FindName('CtxRing')
     $cRing.Data = [System.Windows.Media.Geometry]::Parse((Get-ArcPath -Pct $cPct))
-    $cColor = if ($latest.statusLevel -eq 'danger') { '#EF4444' } elseif ($latest.statusLevel -eq 'warn') { '#F59E0B' } else { '#0F172A' }
-    $cRing.Stroke = ([System.Windows.Media.BrushConverter]::new()).ConvertFromString($cColor)
+    $state.lastCtxStatusLevel = [string]$latest.statusLevel
+    $safeCtxColor = if ($state.appliedTheme -eq 'dark') { '#38BDF8' } else { '#0F172A' }
+    $cColor = if ($latest.statusLevel -eq 'danger') { '#EF4444' } elseif ($latest.statusLevel -eq 'warn') { '#F59E0B' } else { $safeCtxColor }
+    $cRing.Stroke = New-HexBrush $cColor
 
     $tpsVal = if ($null -ne $latest.tps) { "$($latest.tps) tok/s" } else { "-- tok/s" }
     $capsuleWin.FindName('SpeedText').Text = $tpsVal
@@ -2113,6 +2365,11 @@ $timer.Add_Tick({
             $minLeftDip = if ($state.posMode -eq 'auto') { ($rect.Left * $scaleX) + 200.0 } else { ($rect.Left * $scaleX) + 8.0 }
             $capsuleWin.Left = [Math]::Max($minLeftDip, $rightDip - $capW - $state.rightMargin)
             $capsuleWin.Top = ($rect.Top * $scaleY) + $state.topOffset
+            $tickTheme = Resolve-EffectiveOverlayTheme -AllowPixelSample ($fgProc -ieq 'Antigravity' -or $fgProc -ieq 'Antigravity IDE')
+            if ($tickTheme -ne $state.appliedTheme) {
+                Apply-OverlayTheme -Theme $tickTheme
+                Update-AlignButtonText
+            }
             if ($menuWin.IsVisible) {
                 Update-MenuPosition
             }

@@ -1,6 +1,27 @@
 ---
-description: Antigravity Context & Token Meter 專案改版同步與專案筆記規則
+description: Antigravity Context & Token Meter 服務條款合規最高準則、改版同步與專案筆記規則
 ---
+
+# 最高準則：服務條款合規檢查
+
+任何新功能開發或架構修改前，必須先確認實現方式不違反 Google Antigravity [服務條款](https://antigravity.google/terms)；若存在合規風險，應主動攔截並改用官方支援的介面方案。
+
+## 禁止事項
+
+1. **禁止於外部濫用憑證或權益**：不得在官方 Antigravity 執行環境以外的第三方軟體、工具或服務中，直接使用 Antigravity 授權權益或憑證（例如 OAuth 權杖）。
+2. **禁止修改或繞過執行環境**：不得修改或繞過 Antigravity 執行環境。
+3. **禁止作為外部原始模型代理**：不得將 Antigravity 執行框架轉作外部代理程式執行迴圈或推論後端的原始模型代理伺服器。
+4. **禁止共用或轉售權益**：不得在多名使用者之間共用、彙集或轉售個人授權權益。
+
+## 允許範圍
+
+1. **透過支援介面執行未經修改的執行環境**：包含使用第三方 UI 封裝（例如透過 Agent Client Protocol）、從其他執行環境將其作為工具或子代理程式呼叫，或在無頭模式下使用 Antigravity CLI。
+2. **透過官方擴充機制設定**：包含自訂代理程式、MCP 伺服器、技能、規則、掛鉤、外掛程式（含 Sidecar）或支援的提示擴充功能。
+
+## 本專案實作檢核標準
+
+1. 僅透過嚴格 loopback 位址（`127.0.0.1`、`localhost`、`::1`）呼叫已白名單化的唯讀 RPC 方法（`metrics.mjs` 的 `ALLOWED_LS_METHODS`）。
+2. 零 OAuth 權杖擷取、零外部雲端直連（不呼叫 `cloudcode-pa` 等外部端點）、不對外轉發推論請求或修改 Antigravity 執行檔。
 
 # 改版同步規則
 

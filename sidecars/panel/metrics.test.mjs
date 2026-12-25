@@ -1,14 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  USAGE_WINDOWS_MS,
   aggregateModelUsage,
+  aggregateSpeedAnalysis,
+  analyzeContextBreakdown,
   analyzeTrajectory,
   callLsRpc,
+  computeMedian,
   createStandaloneTicketStore,
   createTelemetryService,
   estimateModelCostUsd,
+  estimateTextTokens,
   extractUsageSteps,
   isStrictLoopbackAddress,
+  matchesLengthBucket,
+  parseModelFamilyAndTier,
   parseModelsCatalog,
   parseQuotaSummary,
   resolveActiveConversation,
@@ -629,4 +636,296 @@ test('createStandaloneTicketStore enforces single-use exchange, TTL expiry, and 
   assert.equal(store.isValidSession(s1), false);
   assert.equal(store.isValidSession(s2), true);
   assert.equal(store.isValidSession(s3), true);
+});
+
+test('USAGE_WINDOWS_MS includes 14d and getUsageDistribution filters 14d window accurately', async () => {
+  assert.equal(USAGE_WINDOWS_MS['14d'], 14 * 24 * 3_600_000);
+  const now = Date.parse('2026-12-20T00:00:00Z');
+  const svc = createTelemetryService({
+    nowFn: () => now,
+    lsAddr: '127.0.0.1:5387',
+    csrfToken: 'x',
+    rpcFn: async (method) => {
+      if (method === 'RetrieveUserQuotaSummary') return { response: { groups: [] } };
+      if (method === 'GetAvailableModels') return { response: { models: {} } };
+      if (method === 'GetUserStatus') return { userStatus: {} };
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            c1: { summary: 'Mixed', stepCount: 2, lastModifiedTime: '2026-12-19T00:00:00Z' },
+          },
+        };
+      }
+      if (method === 'GetCascadeTrajectory') {
+        return {
+          trajectory: {
+            steps: [
+              {
+                type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+                metadata: {
+                  createdAt: '2026-12-10T00:00:00Z',
+                  modelUsage: { model: 'M1', inputTokens: '100', cacheReadTokens: '400', outputTokens: '50' },
+                },
+              },
+              {
+                type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+                metadata: {
+                  createdAt: '2026-12-01T00:00:00Z',
+                  modelUsage: { model: 'M1', inputTokens: '1000', cacheReadTokens: '2000', outputTokens: '500' },
+                },
+              },
+            ],
+          },
+        };
+      }
+      throw new Error(method);
+    },
+  });
+
+  const d14 = await svc.getUsageDistribution({ window: '14d' });
+  assert.equal(d14.window, '14d');
+  assert.equal(d14.totalTokens, 550);
+  assert.equal(d14.totalCalls, 1);
+});
+
+test('computeMedian and matchesLengthBucket handle edge cases and bucket boundaries', () => {
+  assert.equal(computeMedian([3, 1, 2]), 2);
+  assert.equal(computeMedian([4, 1, 3, 2]), 2.5);
+  assert.equal(computeMedian([null, undefined, NaN, '', 10, 20, false]), 15);
+  assert.equal(computeMedian([]), null);
+  assert.equal(computeMedian([null, NaN]), null);
+
+  assert.equal(matchesLengthBucket(499, 'short'), true);
+  assert.equal(matchesLengthBucket(500, 'short'), false);
+  assert.equal(matchesLengthBucket(500, 'medium'), true);
+  assert.equal(matchesLengthBucket(2000, 'medium'), true);
+  assert.equal(matchesLengthBucket(2001, 'medium'), false);
+  assert.equal(matchesLengthBucket(2001, 'long'), true);
+  assert.equal(matchesLengthBucket(0, 'all'), true);
+});
+
+test('extractUsageSteps produces speed fields consistent with analyzeTrajectory', () => {
+  const traj = {
+    trajectory: {
+      steps: [
+        {
+          type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+          metadata: {
+            createdAt: '2026-12-20T01:00:00.000Z',
+            viewableAt: '2026-12-20T01:00:02.000Z',
+            finishedGeneratingAt: '2026-12-20T01:00:07.000Z',
+            modelUsage: {
+              model: 'MODEL_PLACEHOLDER_M532',
+              inputTokens: '1000',
+              cacheReadTokens: '9000',
+              outputTokens: '500',
+              thinkingOutputTokens: '120',
+            },
+          },
+        },
+      ],
+    },
+  };
+  const analyzed = analyzeTrajectory(traj, {});
+  const extracted = extractUsageSteps(traj, {});
+  assert.equal(extracted.length, 1);
+  assert.equal(extracted[0].ttftMs, 2000);
+  assert.equal(extracted[0].ttftMs / 1000, analyzed.latest.ttftSec);
+  assert.equal(extracted[0].totalDurationMs, 7000);
+  assert.equal(extracted[0].tps, analyzed.latest.tps);
+  assert.equal(extracted[0].thinkingTokens, analyzed.latest.thinkingTokens);
+});
+
+test('aggregateSpeedAnalysis computes byDate baseline deltas, strict byRoute IDs, and byThinkingTier families', () => {
+  const nowMs = Date.parse('2026-12-25T10:00:00Z');
+  const catalog = {
+    MODEL_PLACEHOLDER_M525: { displayName: 'Gemini 4 Hydrogen (High)' },
+    MODEL_PLACEHOLDER_M530: { displayName: 'Gemini 4 Hydrogen (High - Tiered)' },
+    MODEL_PLACEHOLDER_M526: { displayName: 'Gemini 4 Hydrogen (Medium)' },
+    MODEL_PLACEHOLDER_M527: { displayName: 'Gemini 4 Hydrogen (Low)' },
+    MODEL_PLACEHOLDER_M470: { displayName: 'Nano Banana 3' },
+  };
+  const steps = [
+    ...Array.from({ length: 5 }, (_, i) => ({
+      ts: nowMs - (i + 1) * 60_000,
+      modelId: 'MODEL_PLACEHOLDER_M525',
+      outputTokens: 600,
+      thinkingTokens: 100,
+      ttftMs: 2000,
+      totalDurationMs: 6000,
+      tps: 150,
+    })),
+    {
+      ts: nowMs - 2 * 86_400_000,
+      modelId: 'MODEL_PLACEHOLDER_M525',
+      outputTokens: 600,
+      thinkingTokens: 100,
+      ttftMs: 1000,
+      totalDurationMs: 5000,
+      tps: 100,
+    },
+    {
+      ts: nowMs - 30_000,
+      modelId: 'MODEL_PLACEHOLDER_M530',
+      outputTokens: 600,
+      thinkingTokens: 120,
+      ttftMs: 1500,
+      totalDurationMs: 4500,
+      tps: 200,
+    },
+    {
+      ts: nowMs - 40_000,
+      modelId: 'MODEL_PLACEHOLDER_M526',
+      outputTokens: 600,
+      thinkingTokens: 60,
+      ttftMs: 900,
+      totalDurationMs: 3000,
+      tps: 180,
+    },
+    {
+      ts: nowMs - 50_000,
+      modelId: 'MODEL_PLACEHOLDER_M527',
+      outputTokens: 600,
+      thinkingTokens: 20,
+      ttftMs: 500,
+      totalDurationMs: 2000,
+      tps: 220,
+    },
+    {
+      ts: nowMs - 60_000,
+      modelId: 'MODEL_PLACEHOLDER_M470',
+      outputTokens: 600,
+      thinkingTokens: 0,
+      ttftMs: 800,
+      totalDurationMs: 3500,
+      tps: 140,
+    },
+  ];
+
+  assert.deepEqual(parseModelFamilyAndTier('MODEL_PLACEHOLDER_M530', 'Gemini 4 Hydrogen (High - Tiered)'), {
+    family: 'Gemini Hydrogen',
+    tier: 'High',
+  });
+  assert.deepEqual(parseModelFamilyAndTier('MODEL_PLACEHOLDER_M470', 'Nano Banana 3'), {
+    family: 'Nano Banana 3',
+    tier: '未標示',
+  });
+
+  const res = aggregateSpeedAnalysis([steps], {
+    cutoffMs: nowMs - 7 * 86_400_000,
+    nowMs,
+    baselineCutoffMs: nowMs - 7 * 86_400_000,
+    modelCatalog: catalog,
+    lengthBucket: 'medium',
+    tzOffsetMin: 0,
+    window: '7d',
+  });
+
+  assert.equal(res.byDate.selectedModelId, 'MODEL_PLACEHOLDER_M525');
+  assert.equal(res.byDate.rows.length, 2);
+  assert.equal(res.byDate.rows[0].isInsufficient, false);
+  assert.equal(res.byDate.rows[1].isInsufficient, true);
+  assert.equal(res.byDate.todayVsBaseline.ttftDeltaPct, 0);
+
+  const routeIds = res.byRoute.map((r) => r.modelId);
+  assert.equal(routeIds.includes('MODEL_PLACEHOLDER_M525'), true);
+  assert.equal(routeIds.includes('MODEL_PLACEHOLDER_M530'), true);
+  const tieredRoute = res.byRoute.find((r) => r.modelId === 'MODEL_PLACEHOLDER_M530');
+  assert.equal(tieredRoute.shortModelId, 'M530');
+
+  const hGroup = res.byThinkingTier.groups.find((g) => g.family === 'Gemini Hydrogen');
+  assert.deepEqual(
+    hGroup.tiers.map((t) => t.tier),
+    ['Low', 'Medium', 'High']
+  );
+  const nanoGroup = res.byThinkingTier.groups.find((g) => g.family === 'Nano Banana 3');
+  assert.equal(nanoGroup.tiers[0].tier, '未標示');
+});
+
+test('analyzeContextBreakdown supports generatorMetadata, steps fallback, calibration, and edge cases', () => {
+  assert.equal(estimateTextTokens(''), 0);
+  assert.ok(estimateTextTokens('繁體中文測試') > 0);
+  assert.ok(estimateTextTokens('Hello world!') > 0);
+
+  const emptyBd = analyzeContextBreakdown(null, { contextUsedTokens: 0, thinkingTokens: 0 });
+  assert.equal(emptyBd.categories.length, 10);
+  assert.equal(emptyBd.baseTokens, 0);
+  assert.equal(emptyBd.dynamicTokens, 0);
+  assert.equal(emptyBd.categories.find((c) => c.key === 'toolDefs').children.length, 2);
+  assert.equal(emptyBd.categories.find((c) => c.key === 'toolResults').children.length, 2);
+
+  const gmTraj = {
+    trajectory: {
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_CHECKPOINT', checkpoint: { sessionSummary: 'sum' } },
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', userInput: { userResponse: 'hi' } },
+        { type: 'CORTEX_STEP_TYPE_GENERIC', metadata: { toolCall: { name: 'read_file' } } },
+        { type: 'CORTEX_STEP_TYPE_GENERIC', metadata: { toolCall: { name: 'run_command' } } },
+        { type: 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE', systemMessage: { message: 'hook' } },
+      ],
+      generatorMetadata: [
+        {
+          chatModel: {
+            chatStartMetadata: {
+              contextWindowMetadata: {
+                tokenBreakdown: {
+                  groups: [
+                    { type: 'TOKEN_TYPE_SYSTEM_PROMPT', numTokens: 500 },
+                    { type: 'TOKEN_TYPE_TOOLS', numTokens: 1000 },
+                    { type: 'TOKEN_TYPE_MCP_TOOLS', numTokens: 200 },
+                    { type: 'TOKEN_TYPE_RULES', numTokens: 300 },
+                    { type: 'TOKEN_TYPE_SKILLS', numTokens: 400 },
+                    { type: 'TOKEN_TYPE_CHAT_MESSAGES', numTokens: 2600 },
+                  ],
+                },
+              },
+            },
+            messagePrompts: [
+              { stepIdx: 0, numTokens: 1000, source: 'CHAT_MESSAGE_SOURCE_USER' },
+              { stepIdx: 1, numTokens: 200, source: 'CHAT_MESSAGE_SOURCE_USER' },
+              { stepIdx: 2, numTokens: 600, source: 'CHAT_MESSAGE_SOURCE_TOOL' },
+              { stepIdx: 3, numTokens: 500, source: 'CHAT_MESSAGE_SOURCE_TOOL' },
+              { stepIdx: 4, numTokens: 300, source: 'CHAT_MESSAGE_SOURCE_USER' },
+            ],
+          },
+        },
+      ],
+    },
+  };
+
+  const scaled = analyzeContextBreakdown(gmTraj, { contextUsedTokens: 4000, thinkingTokens: 200 });
+  assert.equal(scaled.source, 'generator_metadata');
+  assert.equal(scaled.scaledDown, true);
+  assert.equal(scaled.baseTokens + scaled.dynamicTokens, 4000);
+  assert.equal(Math.round((scaled.basePct + scaled.dynamicPct) * 10) / 10, 100);
+  const td = scaled.categories.find((c) => c.key === 'toolDefs');
+  assert.equal(td.children[0].tokens + td.children[1].tokens, td.tokens);
+  const tr = scaled.categories.find((c) => c.key === 'toolResults');
+  assert.equal(tr.children[0].tokens + tr.children[1].tokens, tr.tokens);
+  assert.ok(scaled.categories.find((c) => c.key === 'thinking').tokens > 0);
+
+  const fallbackTraj = {
+    trajectory: {
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', userInput: { userResponse: 'old before checkpoint' } },
+        { type: 'CORTEX_STEP_TYPE_CHECKPOINT', checkpoint: { sessionSummary: 'summary text here' } },
+        { type: 'CORTEX_STEP_TYPE_VIEW_FILE', viewFile: { absolutePathUri: 'file:///a/SKILL.md', isSkillFile: true, content: 'skill body' } },
+        { type: 'CORTEX_STEP_TYPE_VIEW_FILE', viewFile: { absolutePathUri: 'file:///a/index.js', content: 'console.log(1);' } },
+        { type: 'CORTEX_STEP_TYPE_RUN_COMMAND', runCommand: { commandLine: 'ls', combinedOutput: { full: 'file1 file2' } } },
+        { type: 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE', systemMessage: { message: 'background task done' } },
+      ],
+    },
+  };
+
+  const residual = analyzeContextBreakdown(fallbackTraj, { contextUsedTokens: 10000, thinkingTokens: 0 });
+  assert.equal(residual.source, 'steps_estimate');
+  assert.equal(residual.scaledDown, false);
+  assert.ok(residual.residualTokens > 0);
+  assert.equal(residual.baseTokens + residual.dynamicTokens, 10000);
+  assert.equal(Math.round((residual.basePct + residual.dynamicPct) * 10) / 10, 100);
+  assert.ok(residual.categories.find((c) => c.key === 'skills').tokens > 0);
+  assert.ok(residual.categories.find((c) => c.key === 'compactionSummary').tokens > 0);
+  assert.ok(residual.categories.find((c) => c.key === 'subagentAndNotices').tokens > 0);
+  assert.equal(residual.categories.find((c) => c.key === 'toolDefs').unavailable, true);
+  assert.equal(residual.categories.find((c) => c.key === 'thinking').tokens, 0);
 });
