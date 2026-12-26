@@ -1,4 +1,4 @@
-# Antigravity Context & Token Meter (v1.0.0)
+# Antigravity Context & Token Meter (v1.0.1)
 
 **Language / 語言**：[繁體中文](Readme.md) | English
 
@@ -50,7 +50,7 @@ An official Google Antigravity Sidecar UI plugin (`context-meter`) that monitors
 - **Context Window & 10-Category Breakdown**: Reads each model's compaction threshold (`compactLimit`) and upper bound (`maxTokens`) to compute real-time context utilization, uncached input (`inputTokens`), cache reads (`cacheReadTokens`), and cache hit rate, with pressure badges for `< 80k` (safe), `80k–140k` (warning), and `>= 140k` (reopen / compact recommended). Includes a collapsible Context Breakdown (4 base categories + 6 dynamic categories, with expandable child groups for `Tool Definitions` and `Tool Results`), prioritizing `generatorMetadata.tokenBreakdown` and `messagePrompts` and falling back to calibrated character-based estimation when unavailable.
 - **Speed Metrics & Recent Step Details**: Tracks latest per-step output speed (`TPS`), time to first token (`TTFT`), and weighted session average speed (`tpsOutputSum / tpsGenSecSum`, preventing short-step outliers from skewing the average), paired with a recent 12-step detail table and colored left accents separating Current Conversation from Account-Wide cards.
 - **Official Quota Pools & Synced Tracking**: Monitors 5-hour and weekly quota pools with reset countdowns, supporting pinned tracking from either the side panel or Settings (with auto-lowest tracking and graceful fallback), backed by a 60-second quota cache TTL and a 5-second manual refresh cooldown.
-- **Smart Conversation Following**: Automatically resolves the active conversation via explicit ID, window title matching, panel heartbeat, and running status, with instant conversation switching from the top of the Context Window card or the floating dropdown menu.
+- **Smart Conversation Following & Agent Switching**: Automatically resolves the active conversation via explicit ID, window title matching, panel heartbeat, and running status. Hides untitled (`title === ''`) internal conversations from the dropdown selector, and renders a compact `M` / `W1` / `S1` pill switcher and role badge beneath the Context Window header when a conversation owns Swarm workers or subagents (read-only local SQLite index and `members.json` lookup).
 
 #### Usage Analytics, Heatmap & Speed Comparison
 
@@ -83,7 +83,7 @@ An official Google Antigravity Sidecar UI plugin (`context-meter`) that monitors
 Antigravity-Context-Meter/
 ├── .gitignore
 ├── plugin.json                 # Antigravity plugin manifest
-├── CHANGELOG.md                # Version history (v0.1.0–v1.0.0)
+├── CHANGELOG.md                # Version history (v0.1.0–v1.0.1)
 ├── Readme.md                   # Traditional Chinese documentation
 ├── Readme-EN.md                # English documentation
 ├── assets/
@@ -101,7 +101,7 @@ Antigravity-Context-Meter/
         ├── main.mjs            # Local Node.js HTTP server, i18n API & overlay launcher
         ├── i18n.mjs            # Shared locale detection, loader & formatter module
         ├── metrics.mjs         # 127.0.0.1 RPC client & telemetry analyzer
-        ├── metrics.test.mjs    # 21 core unit tests
+        ├── metrics.test.mjs    # 24 core unit tests
         ├── index.html          # Side panel HTML
         ├── styles.css          # Side panel styles
         ├── app.js              # Frontend polling & i18n rendering logic
@@ -134,7 +134,7 @@ Please install this repository (https://github.com/kermit548/Antigravity-Context
   node --test sidecars/panel/metrics.test.mjs
   powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File sidecars/panel/overlay.ps1 -DryRun
   ```
-  Expected result: all `21` unit tests pass, and `-DryRun` outputs `OVERLAY_DRYRUN_OK`.
+  Expected result: all `24` unit tests pass, and `-DryRun` outputs `OVERLAY_DRYRUN_OK`.
 - **Enable the Plugin**: Instruct the user to enable **Context & Token Meter** in Antigravity under **Plugins > Installed** (if already enabled, toggle it off and back on, or restart Antigravity, to reload the sidecar process).
 
 ---

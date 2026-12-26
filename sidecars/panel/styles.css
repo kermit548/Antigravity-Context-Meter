@@ -396,6 +396,100 @@ select {
 .status-pill.warn { background: rgba(245, 158, 11, 0.18); color: var(--cm-warn); }
 .status-pill.danger { background: rgba(239, 68, 68, 0.18); color: var(--cm-danger); }
 
+.ctx-head-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.agent-role-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(59, 130, 246, 0.22);
+  color: #60a5fa;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+:root[data-theme="light"] .agent-role-badge {
+  background: rgba(59, 130, 246, 0.14);
+  color: #1d4ed8;
+}
+
+.agent-switch-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: -2px;
+}
+
+.agent-pill {
+  appearance: none;
+  border: 1px solid var(--cm-border);
+  background: var(--cm-surface-2);
+  color: var(--cm-text);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.2;
+  padding: 4px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.agent-pill:hover {
+  border-color: rgba(59, 130, 246, 0.55);
+  background: rgba(59, 130, 246, 0.12);
+}
+
+.agent-pill.active {
+  background: rgba(59, 130, 246, 0.28);
+  border-color: rgba(96, 165, 250, 0.65);
+  color: #dbeafe;
+  font-weight: 600;
+}
+
+:root[data-theme="light"] .agent-pill.active {
+  background: #3b82f6;
+  border-color: #2563eb;
+  color: #ffffff;
+}
+
+.agent-pill-pct {
+  color: var(--cm-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-pill.active .agent-pill-pct {
+  color: inherit;
+  opacity: 0.92;
+}
+
+.agent-pill[data-status="warn"] .agent-pill-pct {
+  color: var(--cm-warn);
+}
+
+.agent-pill[data-status="danger"] .agent-pill-pct {
+  color: var(--cm-danger);
+}
+
+.agent-pill.active[data-status="warn"] .agent-pill-pct,
+.agent-pill.active[data-status="danger"] .agent-pill-pct {
+  color: inherit;
+}
+
 .ctx-numbers {
   display: flex;
   align-items: baseline;

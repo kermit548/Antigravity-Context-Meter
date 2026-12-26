@@ -3,6 +3,10 @@
  * Zero external dependencies, zero OAuth extraction, zero cloudcode-pa calls.
  */
 
+import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { DEFAULT_PRICING_BY_MODEL_ID, MODEL_DISPLAY_OVERRIDES, MODEL_FALLBACK_NAMES, MODEL_PRICING_RULES, findModelPricingRule } from '../raw.js';
 
 export const ALLOWED_LS_METHODS = Object.freeze(
@@ -1906,6 +1910,159 @@ export function resolveActiveConversation(
   return running || list[0] || null;
 }
 
+export function loadConversationHierarchy({
+  dbPath = join(homedir(), '.gemini', 'antigravity', 'conversation_summaries.db'),
+  brainDir = join(homedir(), '.gemini', 'antigravity', 'brain'),
+} = {}) {
+  const parentById = new Map();
+  const childrenByParent = new Map();
+  const swarmIds = new Set();
+  if (!dbPath || !existsSync(dbPath)) {
+    return { parentById, childrenByParent, swarmIds };
+  }
+  let db = null;
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    const rows = db
+      .prepare(
+        "SELECT conversation_id, parent_conversation_id, agent_name, nesting_depth, title, step_count FROM conversation_summaries WHERE parent_conversation_id != ''"
+      )
+      .all();
+    for (const row of rows) {
+      const id = String(row?.conversation_id || '').trim();
+      const parentId = String(row?.parent_conversation_id || '').trim();
+      if (!id || !parentId || id === parentId) continue;
+      parentById.set(id, parentId);
+      let list = childrenByParent.get(parentId);
+      if (!list) {
+        list = [];
+        childrenByParent.set(parentId, list);
+      }
+      list.push({
+        id,
+        agentName: String(row?.agent_name || '').trim(),
+        nestingDepth: toFiniteNumber(row?.nesting_depth),
+        title: String(row?.title || ''),
+        stepCount: toFiniteNumber(row?.step_count),
+      });
+    }
+  } catch {
+    return { parentById, childrenByParent, swarmIds };
+  } finally {
+    try {
+      db?.close();
+    } catch {}
+  }
+
+  for (const parentId of childrenByParent.keys()) {
+    const membersPath = join(brainDir, parentId, '.system_generated', 'swarm', 'members.json');
+    if (!existsSync(membersPath)) continue;
+    try {
+      const parsed = JSON.parse(readFileSync(membersPath, 'utf8'));
+      const members = parsed?.members;
+      if (!members || typeof members !== 'object') continue;
+      for (const m of Object.values(members)) {
+        const cid = String(m?.conversation_id || '').trim();
+        if (cid && cid !== parentId && m?.role !== 'coordinator') {
+          swarmIds.add(cid);
+        }
+      }
+    } catch {}
+  }
+  return { parentById, childrenByParent, swarmIds };
+}
+
+export function buildAgentTree(activeConv, conversations, hierarchy) {
+  const activeId = String(activeConv?.id || '').trim();
+  if (!activeId || !hierarchy?.parentById || !hierarchy?.childrenByParent) return null;
+
+  let rootId = activeId;
+  const seen = new Set([rootId]);
+  while (hierarchy.parentById.has(rootId)) {
+    const p = hierarchy.parentById.get(rootId);
+    if (!p || seen.has(p)) break;
+    seen.add(p);
+    rootId = p;
+  }
+
+  const rawChildren = hierarchy.childrenByParent.get(rootId);
+  if (!Array.isArray(rawChildren) || rawChildren.length === 0) return null;
+
+  const convById = new Map();
+  if (Array.isArray(conversations)) {
+    for (const c of conversations) {
+      if (c?.id) convById.set(c.id, c);
+    }
+  }
+
+  const swarmItems = [];
+  const subItems = [];
+  const swarmIds = hierarchy.swarmIds instanceof Set ? hierarchy.swarmIds : new Set();
+  for (const child of rawChildren) {
+    const conv = convById.get(child.id);
+    const stepCount = Math.max(toFiniteNumber(conv?.stepCount), toFiniteNumber(child.stepCount));
+    const entry = {
+      id: child.id,
+      agentName: String(child.agentName || '').trim(),
+      title: String(conv?.title || child.title || ''),
+      stepCount,
+    };
+    if (swarmIds.has(child.id)) swarmItems.push(entry);
+    else subItems.push(entry);
+  }
+  const sortDesc = (a, b) => b.stepCount - a.stepCount || a.agentName.localeCompare(b.agentName);
+  swarmItems.sort(sortDesc);
+  subItems.sort(sortDesc);
+
+  const rootConv = convById.get(rootId);
+  const nodes = [
+    {
+      id: rootId,
+      role: 'main',
+      index: 0,
+      agentName: '',
+      title: String(rootConv?.title || (rootId === activeId ? activeConv?.title : '') || ''),
+      stepCount: toFiniteNumber(rootConv?.stepCount || (rootId === activeId ? activeConv?.stepCount : 0)),
+      contextPct: null,
+      contextUsedTokens: 0,
+      contextLimit: 0,
+      statusLevel: 'safe',
+    },
+  ];
+  swarmItems.forEach((item, idx) => {
+    nodes.push({
+      ...item,
+      role: 'swarm',
+      index: idx + 1,
+      contextPct: null,
+      contextUsedTokens: 0,
+      contextLimit: 0,
+      statusLevel: 'safe',
+    });
+  });
+  subItems.forEach((item, idx) => {
+    nodes.push({
+      ...item,
+      role: 'subagent',
+      index: idx + 1,
+      contextPct: null,
+      contextUsedTokens: 0,
+      contextLimit: 0,
+      statusLevel: 'safe',
+    });
+  });
+
+  const activeNode = nodes.find((n) => n.id === activeId) || nodes[0];
+  return {
+    rootId,
+    activeId,
+    activeRole: activeNode.role,
+    activeIndex: activeNode.index,
+    activeAgentName: activeNode.agentName,
+    nodes,
+  };
+}
+
 /**
  * Stateful local-RPC telemetry service with quota TTL & cooldown protection.
  */
@@ -1919,6 +2076,7 @@ export function createTelemetryService({
   trajTtlMs = TRAJ_TTL_MS,
   usageTtlMs = USAGE_TTL_MS,
   initialTrackedBucketId = '',
+  hierarchyFn = loadConversationHierarchy,
 } = {}) {
   let quotaCache = null; // { fetchedAtMs, catalog, quota }
   const trajCache = new Map(); // cascadeId -> { fetchedAtMs, raw }
@@ -1926,6 +2084,7 @@ export function createTelemetryService({
   const usageCache = new Map(); // window -> { fetchedAtMs, data }
   const speedCache = new Map(); // cacheKey -> { fetchedAtMs, data }
   let allTrajCache = null; // { fetchedAtMs, list }
+  let hierarchyCache = null; // { fetchedAtMs, data }
   let lastPanelCascadeId = '';
   let lastPanelSeenAt = 0;
   let trackedBucketId = String(initialTrackedBucketId || '').trim();
@@ -1985,6 +2144,19 @@ export function createTelemetryService({
     return raw;
   }
 
+  async function getHierarchy(nowMs) {
+    if (hierarchyCache && nowMs - hierarchyCache.fetchedAtMs < trajTtlMs) {
+      return hierarchyCache.data;
+    }
+    let data = { parentById: new Map(), childrenByParent: new Map(), swarmIds: new Set() };
+    try {
+      const loaded = await hierarchyFn();
+      if (loaded?.parentById && loaded?.childrenByParent) data = loaded;
+    } catch {}
+    hierarchyCache = { fetchedAtMs: nowMs, data };
+    return data;
+  }
+
   async function getSnapshot({ cascadeId = '', windowTitle = '', source = '', forceQuota = false } = {}) {
     const nowMs = nowFn();
     const requested = String(cascadeId || '').trim();
@@ -1994,14 +2166,16 @@ export function createTelemetryService({
     }
     if (forceQuota) {
       allTrajCache = null;
+      hierarchyCache = null;
       trajCache.clear();
       usageCache.clear();
       speedCache.clear();
     }
 
-    const [quotaState, conversations] = await Promise.all([
+    const [quotaState, conversations, hierarchy] = await Promise.all([
       getQuotaState(Boolean(forceQuota), nowMs),
       getConversationList(nowMs),
+      getHierarchy(nowMs),
     ]);
 
     const activeConv = resolveActiveConversation(conversations, {
@@ -2017,6 +2191,25 @@ export function createTelemetryService({
       telemetry = analyzeTrajectory(trajRaw, quotaState.catalog);
     }
 
+    const agentTree = buildAgentTree(activeConv, conversations, hierarchy);
+    if (agentTree) {
+      await Promise.all(
+        agentTree.nodes.map(async (node) => {
+          try {
+            const nodeTel =
+              node.id === activeConv?.id
+                ? telemetry
+                : analyzeTrajectory(await getTrajectoryRaw(node.id, nowMs), quotaState.catalog);
+            const latest = nodeTel?.latest;
+            node.contextUsedTokens = latest?.contextTokens || 0;
+            node.contextLimit = latest?.budgetTokens || 0;
+            node.contextPct = latest?.hasModelResponse ? (latest.contextPct ?? null) : null;
+            node.statusLevel = latest?.statusLevel || 'safe';
+          } catch {}
+        })
+      );
+    }
+
     return {
       fetchedAt: new Date(nowMs).toISOString(),
       quotaFetchedAt: new Date(quotaState.fetchedAtMs).toISOString(),
@@ -2025,6 +2218,7 @@ export function createTelemetryService({
       lsAddress: String(lsAddr || ''),
       conversations,
       activeConversation: activeConv,
+      agentTree,
       telemetry,
       quota: {
         ...quotaState.quota,

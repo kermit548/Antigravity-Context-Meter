@@ -4,6 +4,22 @@ All notable changes to **Antigravity Context & Token Meter** are documented in t
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-12-26
+
+### Added
+
+- **主代理／蜂群／子代理切換列（`sidecars/panel/metrics.mjs`、`index.html`、`app.js`、`styles.css`、`i18n/`）**：
+  - 新增唯讀 `loadConversationHierarchy()`（透過 Node 內建 `node:sqlite` 唯讀查詢 `%USERPROFILE%\.gemini\antigravity\conversation_summaries.db`，並讀取 `brain/<id>/.system_generated/swarm/members.json` 區分 Swarm 蜂群與一般子代理）與純函式 `buildAgentTree()`。
+  - 於 `即時監控` 的 `#contextCard` 標題旁新增角色徽章（`主代理` / `蜂群 · <name>` / `子代理 · <name>`），標題下方新增切換膠囊列（`主`、`蜂1`、`蜂2`…、`子1`…），即時顯示各節點上下文佔比與燈號，點擊即可切換檢視；無子對話時自動隱藏。
+  - 保留既有 `analyzeTrajectory()` 單一事實來源計算與 TTL 快取，僅在有子對話時讀取樹狀成員快照。
+
+### Changed
+
+- **隱藏空標題對話（`sidecars/panel/app.js`、`overlay.ps1`）**：`[監控對話]` 與懸浮列下拉選單過濾掉 `isUntitled`（原始 `title` 為空字串 `''`）的對話；檢視子蜂／子代理時，`[監控對話]` 下拉選單維持選中對應主對話。
+- **精簡 `外掛設定` 語言選項按鈕文字（`i18n/{en,zh-TW,zh-CN}.json`、`index.html`）**：將按鈕文字縮短為 `EN` / `繁體` / `简体` / `隨應用`（`en.json` 末項為 `Auto`、`zh-CN.json` 為 `随应用`）。
+- **全專案效能最佳化與邊界修正（`19ef879`）**：合併自 `v1.0.0` 以來的全專案效能優化（`15.98x` 加速）與 Critic 邊界修正；同步納入 `AGENTS.md` 的 `# 開工與收工分支規則`（`38e60cc`）。
+- **擴充單元測試**：`metrics.test.mjs` 擴充至 `24` 項全數通過（新增 `buildAgentTree` 與 `getSnapshot` `agentTree` 豐富化測試）。
+
 ## [1.0.0] - 2026-12-25
 
 ### Added
@@ -126,6 +142,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - 提供上下文視窗使用率與燈號（`< 80k` / `80k–140k` / `>= 140k`）、最新及加權平均輸出速度（`TPS` / `TTFT`）、快取命中率、近期 12 筆請求明細、60 秒配額快取及自動對話追隨。
 - **雙介面與測試驗證**：提供原生右側輔助面板與 Windows WPF 桌面懸浮膠囊／下拉選單（`overlay.ps1`），並附帶 `metrics.test.mjs` 單元測試與 `overlay.ps1 -DryRun` 驗證腳本。
 
+[1.0.1]: https://github.com/kermit548/Antigravity-Context-Meter/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/kermit548/Antigravity-Context-Meter/compare/v0.4.2...v1.0.0
 [0.4.2]: https://github.com/kermit548/Antigravity-Context-Meter/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/kermit548/Antigravity-Context-Meter/compare/v0.4.0...v0.4.1

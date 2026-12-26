@@ -127,6 +127,7 @@ const renderMemo = {
   panelThemeEffective: '',
   settingsUiKey: '',
   convKey: '',
+  agentTreeKey: '',
   settingsQuotaKey: '',
   breakdownKey: '',
   stepsKey: '',
@@ -483,14 +484,15 @@ function getConversationTitle(conv) {
 function renderConversations(conversations, activeId) {
   const select = el('convSelect');
   const prev = select.value;
-  let sig = `${currentEffectiveLocale}|${activeId || ''}|${conversations.length}`;
-  for (let i = 0; i < conversations.length; i++) {
-    const c = conversations[i];
-    sig += `|${c.id}:${c.title}:${c.stepCount}:${c.isUntitled ? 1 : 0}:${c.isCurrentFallback ? 1 : 0}`;
+  const visible = conversations.filter((c) => !c?.isUntitled);
+  let sig = `${currentEffectiveLocale}|${activeId || ''}|${visible.length}`;
+  for (let i = 0; i < visible.length; i++) {
+    const c = visible[i];
+    sig += `|${c.id}:${c.title}:${c.stepCount}:${c.isCurrentFallback ? 1 : 0}`;
   }
-  const target = activeId || prev || conversations[0]?.id || '';
-  if (renderMemo.convKey === sig && select.children.length === (conversations.length || 1)) {
-    if (target && conversations.some((c) => c.id === target) && select.value !== target) {
+  const target = activeId || prev || visible[0]?.id || '';
+  if (renderMemo.convKey === sig && select.children.length === (visible.length || 1)) {
+    if (target && visible.some((c) => c.id === target) && select.value !== target) {
       select.value = target;
     }
     return;
@@ -498,7 +500,7 @@ function renderConversations(conversations, activeId) {
   renderMemo.convKey = sig;
   select.textContent = '';
 
-  if (!conversations.length) {
+  if (!visible.length) {
     const opt = document.createElement('option');
     opt.value = '';
     opt.textContent = t('conv.empty');
@@ -507,7 +509,7 @@ function renderConversations(conversations, activeId) {
   }
 
   const frag = document.createDocumentFragment();
-  for (const conv of conversations) {
+  for (const conv of visible) {
     const opt = document.createElement('option');
     opt.value = conv.id;
     opt.textContent = t('conv.option', { title: getConversationTitle(conv), steps: conv.stepCount });
@@ -515,9 +517,80 @@ function renderConversations(conversations, activeId) {
   }
   select.appendChild(frag);
 
-  if (target && conversations.some((c) => c.id === target)) {
+  if (target && visible.some((c) => c.id === target)) {
     select.value = target;
   }
+}
+
+function renderAgentSwitchBar(agentTree) {
+  const badge = el('ctxAgentRoleBadge');
+  const bar = el('agentSwitchBar');
+  if (!badge || !bar) return;
+
+  const nodes = Array.isArray(agentTree?.nodes) ? agentTree.nodes : [];
+  if (nodes.length <= 1) {
+    renderMemo.agentTreeKey = '';
+    badge.classList.add('hidden');
+    bar.classList.add('hidden');
+    bar.textContent = '';
+    return;
+  }
+
+  const activeId = agentTree.activeId || '';
+  let sig = `${currentEffectiveLocale}|${agentTree.rootId}|${activeId}`;
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i];
+    sig += `|${n.id}:${n.role}:${n.index}:${n.agentName}:${n.contextPct ?? ''}:${n.statusLevel || ''}:${n.stepCount}`;
+  }
+  if (renderMemo.agentTreeKey === sig) return;
+  renderMemo.agentTreeKey = sig;
+
+  const roleText =
+    agentTree.activeRole === 'swarm'
+      ? `${t('ctx.roleSwarm')}${agentTree.activeAgentName ? ` · ${agentTree.activeAgentName}` : ''}`
+      : agentTree.activeRole === 'subagent'
+        ? `${t('ctx.roleSubagent')}${agentTree.activeAgentName ? ` · ${agentTree.activeAgentName}` : ''}`
+        : t('ctx.roleMain');
+  badge.textContent = roleText;
+  badge.classList.remove('hidden');
+
+  bar.textContent = '';
+  const frag = document.createDocumentFragment();
+
+  for (const node of nodes) {
+    const isActive = node.id === activeId;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `agent-pill${isActive ? ' active' : ''}`;
+    btn.dataset.cascadeId = node.id;
+    if (node.statusLevel) btn.dataset.status = node.statusLevel;
+    btn.setAttribute('role', 'tab');
+    btn.setAttribute('aria-selected', String(isActive));
+
+    const shortLabel =
+      node.role === 'swarm'
+        ? `${t('ctx.agentSwarmShort')}${node.index}`
+        : node.role === 'subagent'
+          ? `${t('ctx.agentSubShort')}${node.index}`
+          : t('ctx.agentMainShort');
+    const nameSpan = document.createElement('span');
+    nameSpan.textContent = shortLabel;
+    btn.appendChild(nameSpan);
+
+    if (node.contextPct !== null && Number.isFinite(node.contextPct)) {
+      const pctSpan = document.createElement('span');
+      pctSpan.className = 'agent-pill-pct';
+      pctSpan.textContent = `${node.contextPct.toFixed(1)}%`;
+      btn.appendChild(pctSpan);
+    }
+
+    const detailName = node.agentName || (node.role === 'main' ? getConversationTitle(node) : shortLabel);
+    btn.title = `${detailName} (${node.stepCount || 0})`;
+    frag.appendChild(btn);
+  }
+
+  bar.appendChild(frag);
+  bar.classList.remove('hidden');
 }
 
 function getBreakdownLabel(item) {
@@ -981,7 +1054,11 @@ function renderSnapshot(snap) {
     el('sumOutput').textContent = fmtCompactTokens(totals.output || 0);
   }
 
-  renderConversations(snap.conversations || [], snap.activeConversation?.id || selectedConversationId);
+  renderConversations(
+    snap.conversations || [],
+    snap.agentTree?.rootId || snap.activeConversation?.id || selectedConversationId
+  );
+  renderAgentSwitchBar(snap.agentTree || null);
   renderSettingsQuotaSelect(quota);
   renderContextBreakdown(snap.telemetry?.contextBreakdown);
   renderStepsTable(snap.telemetry?.recentSteps || []);
@@ -1841,6 +1918,13 @@ el('mainTabs').addEventListener('click', (e) => {
 
 el('convSelect').addEventListener('change', (e) => {
   selectedConversationId = e.target.value;
+  void fetchSnapshot(false);
+});
+
+el('agentSwitchBar')?.addEventListener('click', (e) => {
+  const btn = e.target.closest('.agent-pill');
+  if (!btn?.dataset?.cascadeId) return;
+  selectedConversationId = btn.dataset.cascadeId;
   void fetchSnapshot(false);
 });
 

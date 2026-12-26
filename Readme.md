@@ -1,4 +1,4 @@
-# Antigravity 上下文與 token 用量面板（v1.0.0）
+# Antigravity 上下文與 token 用量面板（v1.0.1）
 
 **語言 / Language**：繁體中文 | [English](Readme-EN.md)
 
@@ -52,7 +52,7 @@
 - **上下文視窗與 10 類組成拆解**：讀取目前模型的壓縮門檻（`compactLimit`）與上限（`maxTokens`），即時計算上下文使用率、未快取輸入（`inputTokens`）、快取命中（`cacheReadTokens`）與快取命中率，並依 `< 80k`（安全）、`80k–140k`（警戒）、`>= 140k`（建議重開／壓縮）標記狀態燈號。內建「上下文組成拆解」（常駐底座 4 類＋動態增長 6 類，含「工具定義」與「工具結果」2 組可展開子項），優先解析 `generatorMetadata.tokenBreakdown` 與 `messagePrompts`，缺省時退回字元分段估算並對齊實測總量校準。
 - **生成速度指標與近期輪次明細**：即時統計最新單步輸出速度（`TPS`）、首字延遲（`TTFT`）與加權會話均速（`tpsOutputSum / tpsGenSecSum`，避免短步數極端值失真），搭配最近 12 輪回應明細表，並以「目前對話範圍／整個帳號範圍」分隔帶與左側色條清楚區分統計作用域。
 - **官方配額池監控與雙邊追蹤同步**：顯示 5 小時與每週官方配額池餘量及重置倒數，支援於側邊面板釘選或於設定頁切換追蹤目標（含自動追蹤最低配額與目標失效自動降級），內建 60 秒快取 TTL 與 5 秒手動重新整理冷卻。
-- **智慧對話追隨**：依序透過手動指定 ID、視窗標題比對、面板心跳與執行中狀態自動追隨作用中對話，並可於上下文卡片頂部或懸浮選單隨時切換檢視其他對話。
+- **智慧對話追隨與代理切換**：依序透過手動指定 ID、視窗標題比對、面板心跳與執行中狀態自動追隨作用中對話；`[監控對話]` 下拉選單自動隱藏無標題（`title` 為空字串）的內部對話，當主對話包含 Swarm 蜂群或子代理時，於上下文視窗標題下方提供 `主` / `蜂1` / `子1` 切換膠囊列與角色徽章（唯讀查詢本機 SQLite 索引庫與 `members.json`）。
 
 #### 用量統計、熱力圖與速度對比
 
@@ -85,7 +85,7 @@
 Antigravity-Context-Meter/
 ├── .gitignore
 ├── plugin.json                 # Antigravity 外掛清單
-├── CHANGELOG.md                # 版本更新歷程（v0.1.0–v1.0.0）
+├── CHANGELOG.md                # 版本更新歷程（v0.1.0–v1.0.1）
 ├── Readme.md                   # 繁體中文說明文件
 ├── Readme-EN.md                # 英文說明文件
 ├── assets/
@@ -103,7 +103,7 @@ Antigravity-Context-Meter/
         ├── main.mjs            # Node.js 本機 HTTP 伺服器、i18n API 與懸浮列管理
         ├── i18n.mjs            # 共用語系偵測、載入與佔位符模組
         ├── metrics.mjs         # 127.0.0.1 RPC 客戶端與遙測計算模組
-        ├── metrics.test.mjs    # 21 項核心單元測試
+        ├── metrics.test.mjs    # 24 項核心單元測試
         ├── index.html          # 右側輔助面板頁面
         ├── styles.css          # 面板樣式
         ├── app.js              # 前端輪詢與多語渲染邏輯
@@ -136,7 +136,7 @@ Antigravity-Context-Meter/
   node --test sidecars/panel/metrics.test.mjs
   powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File sidecars/panel/overlay.ps1 -DryRun
   ```
-  預期輸出為 `21` 項測試全數通過，且 `-DryRun` 輸出 `OVERLAY_DRYRUN_OK`。
+  預期輸出為 `24` 項測試全數通過，且 `-DryRun` 輸出 `OVERLAY_DRYRUN_OK`。
 - **啟用外掛**：通知使用者前往 Antigravity 的 **外掛程式 > 已安裝** 啟用 **Context & Token Meter**（若原本已啟用，需先停用再重新啟用或重開 Antigravity 以重新載入 Sidecar）。
 
 ---

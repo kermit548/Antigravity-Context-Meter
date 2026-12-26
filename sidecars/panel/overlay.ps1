@@ -1637,7 +1637,8 @@ function Update-UiFromSnapshot {
             $autoLabel = if ($activeTitle) { "$($labels.autoFollow): $activeTitle" } else { $labels.autoFollow }
             $items = @([PSCustomObject]@{ Id = ''; Label = $autoLabel })
             foreach ($c in @($snap.conversations)) {
-                $cTitle = if ($c.isUntitled -and $script:labels.untitledConv) { [string]$script:labels.untitledConv } else { [string]$c.title }
+                if ($c.isUntitled) { continue }
+                $cTitle = [string]$c.title
                 $items += [PSCustomObject]@{ Id = [string]$c.id; Label = "$cTitle ($($c.stepCount) $($script:labels.stepsUnit))" }
             }
             $combo.ItemsSource = $items

@@ -48,9 +48,13 @@
           <select class="conv-select" id="convSelect"></select>
         </div>
         <div class="card-head">
-          <h2 data-i18n="ctx.title">上下文視窗</h2>
+          <div class="ctx-head-left">
+            <h2 data-i18n="ctx.title">上下文視窗</h2>
+            <span class="agent-role-badge hidden" id="ctxAgentRoleBadge"></span>
+          </div>
           <span class="status-pill safe" id="ctxStatusPill" data-i18n="ctx.statusSafe">安全值</span>
         </div>
+        <div class="agent-switch-bar hidden" id="agentSwitchBar" role="tablist"></div>
         <div class="ctx-numbers">
           <strong id="ctxUsedText">0</strong>
           <span class="muted" id="ctxBudgetText">/ 256,000</span>
@@ -299,9 +303,9 @@
             <div class="muted" data-i18n="settings.langDesc">預設跟隨 Antigravity 介面顯示語言</div>
           </div>
           <div class="seg-group" id="uiLocaleGroup" role="group" aria-label="顯示語言" data-i18n-aria="settings.langAria">
-            <button class="seg-btn" type="button" data-locale="en" data-i18n="settings.langEn">English</button>
-            <button class="seg-btn" type="button" data-locale="zh-TW" data-i18n="settings.langZhTw">繁體中文</button>
-            <button class="seg-btn" type="button" data-locale="zh-CN" data-i18n="settings.langZhCn">简体中文</button>
+            <button class="seg-btn" type="button" data-locale="en" data-i18n="settings.langEn">EN</button>
+            <button class="seg-btn" type="button" data-locale="zh-TW" data-i18n="settings.langZhTw">繁體</button>
+            <button class="seg-btn" type="button" data-locale="zh-CN" data-i18n="settings.langZhCn">简体</button>
             <button class="seg-btn active" type="button" data-locale="auto" data-i18n="settings.langAuto">隨應用</button>
           </div>
         </div>

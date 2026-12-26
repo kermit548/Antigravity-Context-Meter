@@ -20,6 +20,7 @@ import {
   aggregateUsageHeatmap,
   analyzeContextBreakdown,
   analyzeTrajectory,
+  buildAgentTree,
   callLsRpc,
   computeMedian,
   createStandaloneTicketStore,
@@ -1188,4 +1189,121 @@ test('parseModelsCatalog clientModelConfigs and findModelPricingRule preserve ex
       assert.equal(findModelPricingRule(id, label), expected, `${id} | ${label}`);
     }
   }
+});
+
+test('buildAgentTree groups swarm workers and subagents under root conversation', () => {
+  const conversations = [
+    { id: 'root-1', title: 'Main Chat', isUntitled: false, stepCount: 100, status: '', lastModifiedTime: '' },
+    { id: 'sw-1', title: '未命名對話', isUntitled: true, stepCount: 70, status: '', lastModifiedTime: '' },
+    { id: 'sw-2', title: '未命名對話', isUntitled: true, stepCount: 50, status: '', lastModifiedTime: '' },
+    { id: 'sub-1', title: '未命名對話', isUntitled: true, stepCount: 12, status: '', lastModifiedTime: '' },
+    { id: 'solo-1', title: 'Solo Chat', isUntitled: false, stepCount: 20, status: '', lastModifiedTime: '' },
+  ];
+  const hierarchy = {
+    parentById: new Map([
+      ['sw-1', 'root-1'],
+      ['sw-2', 'root-1'],
+      ['sub-1', 'root-1'],
+    ]),
+    childrenByParent: new Map([
+      ['root-1', [
+        { id: 'sw-2', agentName: 'parser', nestingDepth: 1, title: '', stepCount: 50 },
+        { id: 'sw-1', agentName: 'exporter', nestingDepth: 1, title: '', stepCount: 70 },
+        { id: 'sub-1', agentName: 'browser', nestingDepth: 1, title: '', stepCount: 12 },
+      ]],
+    ]),
+    swarmIds: new Set(['sw-1', 'sw-2']),
+  };
+
+  assert.equal(buildAgentTree(conversations[4], conversations, hierarchy), null);
+
+  const fromRoot = buildAgentTree(conversations[0], conversations, hierarchy);
+  assert.equal(fromRoot.rootId, 'root-1');
+  assert.equal(fromRoot.activeId, 'root-1');
+  assert.equal(fromRoot.activeRole, 'main');
+  assert.equal(fromRoot.nodes.length, 4);
+  assert.deepEqual(
+    fromRoot.nodes.map((n) => [n.id, n.role, n.index, n.agentName]),
+    [
+      ['root-1', 'main', 0, ''],
+      ['sw-1', 'swarm', 1, 'exporter'],
+      ['sw-2', 'swarm', 2, 'parser'],
+      ['sub-1', 'subagent', 1, 'browser'],
+    ]
+  );
+
+  const fromChild = buildAgentTree(conversations[2], conversations, hierarchy);
+  assert.equal(fromChild.rootId, 'root-1');
+  assert.equal(fromChild.activeId, 'sw-2');
+  assert.equal(fromChild.activeRole, 'swarm');
+  assert.equal(fromChild.activeAgentName, 'parser');
+});
+
+test('getSnapshot enriches agentTree nodes with context usage via hierarchyFn', async () => {
+  const trajMap = {
+    'root-1': {
+      trajectory: {
+        steps: [{
+          type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+          metadata: {
+            modelUsage: { model: 'MODEL_PLACEHOLDER_M525', inputTokens: '40000', cacheReadTokens: '60000', outputTokens: '500' },
+          },
+        }],
+      },
+    },
+    'sw-1': {
+      trajectory: {
+        steps: [{
+          type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+          metadata: {
+            modelUsage: { model: 'MODEL_PLACEHOLDER_M525', inputTokens: '20000', cacheReadTokens: '30000', outputTokens: '300' },
+          },
+        }],
+      },
+    },
+  };
+  const service = createTelemetryService({
+    lsAddr: '127.0.0.1:1234',
+    csrfToken: 't',
+    hierarchyFn: () => ({
+      parentById: new Map([['sw-1', 'root-1']]),
+      childrenByParent: new Map([['root-1', [{ id: 'sw-1', agentName: 'worker1', nestingDepth: 1, title: '', stepCount: 10 }]]]),
+      swarmIds: new Set(['sw-1']),
+    }),
+    rpcFn: async (method, body) => {
+      if (method === 'RetrieveUserQuotaSummary') return { quotaSummary: { groups: [] } };
+      if (method === 'GetAvailableModels') {
+        return {
+          response: {
+            models: {
+              'gemini-4-hydrogen-high': {
+                model: 'MODEL_PLACEHOLDER_M525',
+                displayName: 'Gemini 4 Hydrogen (High)',
+                maxTokens: 200000,
+              },
+            },
+          },
+        };
+      }
+      if (method === 'GetUserStatus') return { userStatus: { cascadeModelConfigData: { clientModelConfigs: [] } } };
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            'root-1': { summary: 'Main Task', stepCount: 50, status: '', lastModifiedTime: '2026-12-26T10:00:00Z' },
+            'sw-1': { summary: '', stepCount: 10, status: '', lastModifiedTime: '2026-12-26T09:59:00Z' },
+          },
+        };
+      }
+      if (method === 'GetCascadeTrajectory') return trajMap[body.cascadeId] || { trajectory: { steps: [] } };
+      throw new Error(`Unexpected RPC: ${method}`);
+    },
+  });
+
+  const snap = await service.getSnapshot({ cascadeId: 'sw-1', source: 'panel' });
+  assert.ok(snap.agentTree);
+  assert.equal(snap.agentTree.rootId, 'root-1');
+  assert.equal(snap.agentTree.activeId, 'sw-1');
+  assert.equal(snap.agentTree.activeRole, 'swarm');
+  assert.equal(snap.agentTree.nodes[0].contextPct, 50);
+  assert.equal(snap.agentTree.nodes[1].contextPct, 25);
 });
